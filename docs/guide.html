@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Plume — Guide de démarrage</title>
+<style>
+  @page { size: A4; margin: 16mm 15mm 16mm; }
+  :root { --ink: #1d1b18; --ink2: #5d5a55; --ink3: #8d8a85; --line: #e7e4df; --accent: #5b5bd6; --accent2: #7b6cf6; --soft: #f4f3ff; --green: #2f9e62; --warm: #f7f5f1; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: var(--ink); font-size: 10.6pt; line-height: 1.5; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  h1, h2, h3 { font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; letter-spacing: -.01em; margin: 0; }
+  h2 { font-size: 17pt; margin: 0 0 3mm; display: flex; align-items: center; gap: 3mm; }
+  h2 .n { display: inline-grid; place-items: center; width: 9mm; height: 9mm; border-radius: 3mm; font-size: 12pt; color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent2)); }
+  h3 { font-size: 11.5pt; margin: 4mm 0 1.5mm; }
+  p { margin: 0 0 2.5mm; }
+  section { break-inside: avoid-page; margin-bottom: 8mm; }
+  .page { break-after: page; }
+  .lead { color: var(--ink2); }
+  kbd { font-family: "Cascadia Mono", Consolas, monospace; font-size: 8.8pt; padding: .3mm 1.6mm; border-radius: 1.2mm; background: #fff; border: 1px solid #d8d5cf; border-bottom-width: 2px; white-space: nowrap; }
+  .muted { color: var(--ink3); }
+  ul.clean { list-style: none; padding: 0; margin: 0 0 3mm; }
+  ul.clean li { padding-left: 6mm; position: relative; margin: 1.3mm 0; }
+  ul.clean li::before { content: ""; position: absolute; left: 1mm; top: 2.1mm; width: 2mm; height: 2mm; border-radius: 50%; background: var(--accent); opacity: .75; }
+  ol.steps { counter-reset: s; list-style: none; padding: 0; margin: 0 0 3mm; }
+  ol.steps > li { counter-increment: s; position: relative; padding-left: 10mm; margin: 2.5mm 0; }
+  ol.steps > li::before { content: counter(s); position: absolute; left: 0; top: -.3mm; width: 6.5mm; height: 6.5mm; border-radius: 50%; display: grid; place-items: center;
+    font-weight: 700; font-size: 9.5pt; color: var(--accent); background: var(--soft); }
+  .box { border-radius: 4mm; padding: 4mm 5mm; margin: 3mm 0; }
+  .box.tip { background: var(--soft); }
+  .box.warn { background: #fff7ec; }
+  .box.ok { background: #eefaf3; }
+  .box b:first-child { display: block; margin-bottom: 1mm; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 5mm; }
+  table { width: 100%; border-collapse: collapse; font-size: 9.8pt; }
+  td { padding: 1.7mm 2mm; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td:first-child { width: 42%; }
+
+  /* couverture */
+  .cover { height: 255mm; display: flex; flex-direction: column; }
+  .cover-top { display: flex; align-items: center; gap: 5mm; }
+  .cover-top img { width: 22mm; height: 22mm; }
+  .cover h1 { font-size: 34pt; line-height: 1; }
+  .cover .tag { font-size: 14pt; color: var(--ink2); margin-top: 1.5mm; }
+  .hero { margin: 14mm 0 10mm; padding: 9mm; border-radius: 6mm; background: linear-gradient(135deg, #f4f3ff, #fbf8f2); display: flex; gap: 8mm; align-items: center; }
+  .hero .pts { flex: 1; }
+  .hero .pts div { display: flex; gap: 3mm; margin: 2.6mm 0; }
+  .hero .pts span.ic { flex: none; width: 7mm; height: 7mm; border-radius: 2mm; display: grid; place-items: center; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.08); font-size: 10pt; }
+  .toc { columns: 2; column-gap: 10mm; }
+  .toc div { display: flex; gap: 3mm; padding: 1.8mm 0; border-bottom: 1px solid var(--line); break-inside: avoid; }
+  .toc b { color: var(--accent); width: 5mm; }
+  .cover-foot { margin-top: auto; display: flex; justify-content: space-between; color: var(--ink3); font-size: 9pt; }
+
+  /* maquettes */
+  .mock-ss { border-radius: 2mm; background: #0a5fb4; color: #fff; padding: 5mm 6mm; width: 88mm; font-size: 9pt; box-shadow: 0 2mm 6mm rgba(0,0,0,.18); }
+  .mock-ss h4 { margin: 0 0 3mm; font-size: 13pt; font-weight: 400; }
+  .mock-ss .lnk { text-decoration: underline; font-weight: 600; outline: 2px solid #ffd54a; outline-offset: 1mm; border-radius: 1mm; }
+  .mock-ss .btns { display: flex; justify-content: flex-end; gap: 2mm; margin-top: 5mm; }
+  .mock-ss .btns span { border: 1px solid #fff; padding: 1mm 4mm; }
+  .mock-ss .btns span.hl { background: #fff; color: #0a5fb4; font-weight: 700; outline: 2px solid #ffd54a; outline-offset: 1mm; }
+  .note { width: 70mm; border-radius: 3.5mm; background: #fbf8f2; box-shadow: 0 0 0 1px rgba(0,0,0,.06), 0 3mm 8mm rgba(0,0,0,.12); overflow: hidden; font-size: 9.4pt; }
+  .note .bar { display: flex; align-items: center; justify-content: space-between; padding: 2mm 3mm; border-top: 1.2mm solid #c9b48a; }
+  .note .bar .dot { width: 2mm; height: 2mm; border-radius: 50%; background: #b8b2a7; }
+  .note .bar .acts { color: var(--ink3); letter-spacing: 1.4mm; font-size: 9pt; }
+  .note .body { padding: 1mm 4mm 3mm; }
+  .note .body h5 { margin: 0 0 1.5mm; font-size: 11pt; }
+  .note .chk { display: flex; gap: 2mm; align-items: center; margin: 1mm 0; }
+  .note .chk i { width: 3.4mm; height: 3.4mm; border-radius: 1mm; border: 1.5px solid #9b958b; display: inline-block; }
+  .note .chk.on i { background: var(--green); border-color: var(--green); }
+  .note .chk.on span { color: var(--ink3); text-decoration: line-through; }
+  .note .tools { display: flex; justify-content: space-between; padding: 1.5mm 3mm; border-top: 1px solid rgba(0,0,0,.05); color: var(--ink3); font-size: 8.5pt; }
+  .callouts { position: relative; }
+  .lbl { font-size: 8.6pt; color: var(--accent); font-weight: 600; }
+  .fig { display: flex; gap: 6mm; align-items: center; margin: 3mm 0; }
+  .plumo { width: 20mm; height: 20mm; flex: none; }
+  .ai-menu { width: 62mm; border-radius: 3mm; background: #fff; box-shadow: 0 0 0 1px var(--line), 0 3mm 8mm rgba(0,0,0,.1); padding: 2mm; font-size: 8.8pt; }
+  .ai-menu .s { color: var(--ink3); font-size: 8pt; padding: 1mm 1.5mm 2mm; }
+  .ai-menu .g { display: grid; grid-template-columns: 1fr 1fr; gap: .8mm; }
+  .ai-menu .g span { padding: 1.2mm 1.5mm; border-radius: 1.5mm; }
+  .ai-menu .g span:first-child { background: var(--soft); color: var(--accent); }
+</style>
+</head>
+<body>
+
+<!-- ============ COUVERTURE ============ -->
+<div class="page cover">
+  <div class="cover-top">
+    <img src="../src-tauri/icons/128x128@2x.png" alt="">
+    <div>
+      <h1>Plume</h1>
+      <div class="tag">Tes notes, toujours sous la main.</div>
+    </div>
+  </div>
+
+  <div class="hero">
+    <div class="pts">
+      <div><span class="ic">📝</span><span><b>Des post-it sur ton bureau Windows</b>, qui se sauvegardent tout seuls.</span></div>
+      <div><span class="ic">☑︎</span><span><b>Listes à cocher, titres, images, couleurs</b>, rappels.</span></div>
+      <div><span class="ic">🗂</span><span><b>Projets et recherche</b> pour tout retrouver en une seconde.</span></div>
+      <div><span class="ic">🪶</span><span><b>Plumo</b>, un assistant qui corrige et résume tes notes (optionnel, gratuit, 100 % sur ton PC).</span></div>
+      <div><span class="ic">🔒</span><span><b>Gratuit, sans compte, sans pub.</b> Tes notes restent sur ton ordinateur.</span></div>
+    </div>
+    <svg class="plumo" viewBox="0 0 120 120" style="width:34mm;height:34mm">
+      <defs><linearGradient id="b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a497ff"/><stop offset="1" stop-color="#5b4ee8"/></linearGradient></defs>
+      <path d="M60 22C58 8 70 2 80 6c-8 2-12 8-12 16" fill="#c9c2ff"/><path d="M56 22c-6-10-2-18 4-20-2 6 0 12 4 18" fill="#b3a9ff"/>
+      <ellipse cx="60" cy="112" rx="30" ry="4" fill="rgba(0,0,0,.1)"/>
+      <path d="M60 20c28 0 46 22 46 50 0 24-20 38-46 38S14 94 14 70c0-28 18-50 46-50z" fill="url(#b)"/>
+      <ellipse cx="46" cy="40" rx="14" ry="8" fill="#fff" opacity=".18" transform="rotate(-20 46 40)"/>
+      <g fill="none" stroke="#1e1b4b" stroke-width="3.4" stroke-linecap="round"><path d="M38 54q6-8 12 0"/><path d="M70 54q6-8 12 0"/></g>
+      <ellipse cx="34" cy="68" rx="7" ry="4" fill="#ff9ec7" opacity=".55"/><ellipse cx="86" cy="68" rx="7" ry="4" fill="#ff9ec7" opacity=".55"/>
+      <path d="M50 70q10 12 20 0z" fill="#1e1b4b"/>
+    </svg>
+  </div>
+
+  <h3>Au sommaire</h3>
+  <div class="toc">
+    <div><b>1</b>Installer Plume (2 minutes)</div>
+    <div><b>2</b>Écrire tes premières notes</div>
+    <div><b>3</b>Retrouver et ranger</div>
+    <div><b>4</b>Plumo, la mascotte</div>
+    <div><b>5</b>L'assistant IA (optionnel)</div>
+    <div><b>6</b>Sauvegarder et changer de PC</div>
+    <div><b>7</b>Raccourcis clavier</div>
+    <div><b>8</b>Questions fréquentes</div>
+  </div>
+
+  <div class="cover-foot">
+    <span>Guide de démarrage · version 1.8</span>
+    <span>Windows 10 et 11</span>
+  </div>
+</div>
+
+<!-- ============ 1. INSTALLER ============ -->
+<section>
+  <h2><span class="n">1</span>Installer Plume</h2>
+  <p class="lead">Aucun droit administrateur n'est nécessaire. Compte deux minutes.</p>
+  <ol class="steps">
+    <li>Double-clique sur <b>Plume_1.8.0_x64-setup.exe</b>.</li>
+    <li>
+      Windows peut afficher un écran bleu « <i>Windows a protégé votre ordinateur</i> ».
+      C'est normal pour un petit logiciel gratuit qui n'a pas acheté de certificat. Clique sur
+      <b>Informations complémentaires</b>, puis sur <b>Exécuter quand même</b>.
+      <div class="fig">
+        <div class="mock-ss">
+          <h4>Windows a protégé votre ordinateur</h4>
+          <div>Microsoft Defender SmartScreen a empêché le démarrage d'une application non reconnue…</div>
+          <div style="margin-top:3mm"><span class="lnk">Informations complémentaires</span></div>
+          <div class="btns"><span class="hl">Exécuter quand même</span><span>Ne pas exécuter</span></div>
+        </div>
+        <div class="muted" style="font-size:9pt">Les deux éléments à cliquer sont entourés en jaune.<br><br>
+          Le code de Plume est public :<br><b>github.com/Nyaru01/plume</b></div>
+      </div>
+    </li>
+    <li>Choisis la langue, laisse les options par défaut et clique sur <b>Installer</b>.</li>
+    <li>Plume s'ouvre avec une <b>note de bienvenue</b>. C'est prêt !</li>
+  </ol>
+  <div class="box tip">
+    <b>Où est Plume ensuite ?</b>
+    Plume vit dans la zone de notification, près de l'horloge (clique sur la petite flèche <b>^</b> si tu ne vois pas la plume).
+    Clic gauche : toutes tes notes. Clic droit : le menu (nouvelle note, afficher, masquer, quitter…).
+    Plume se lance tout seul au démarrage de Windows ; tu peux le désactiver dans les réglages.
+  </div>
+</section>
+
+<!-- ============ 2. ÉCRIRE ============ -->
+<section>
+  <h2><span class="n">2</span>Écrire tes premières notes</h2>
+  <div class="grid2">
+    <div>
+      <h3>Créer une note</h3>
+      <ul class="clean">
+        <li>N'importe où dans Windows : <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd>.</li>
+        <li>Ou clic sur <b>Plumo</b>, ou clic droit sur l'icône de Plume.</li>
+        <li>Ou le bouton <b>+</b> en haut d'une note.</li>
+      </ul>
+      <h3>Mettre en forme</h3>
+      <ul class="clean">
+        <li>Case à cocher : <kbd>Ctrl</kbd>+<kbd>1</kbd> (ou tape <kbd>[ ]</kbd>).</li>
+        <li>Titre : <kbd>Ctrl</kbd>+<kbd>T</kbd> (ou tape <kbd>#</kbd> puis espace).</li>
+        <li>Gras, italique, surligneur, listes : la barre en bas de la note.</li>
+        <li><b>Images</b> : colle-les (<kbd>Ctrl</kbd>+<kbd>V</kbd>) ou glisse-les dans la note.</li>
+      </ul>
+    </div>
+    <div>
+      <div class="note" style="margin:4mm 0 0 auto">
+        <div class="bar"><span class="dot"></span><span class="acts">＋ 📌 ⇕ ⋯ ✕</span></div>
+        <div class="body">
+          <h5>Courses du week-end</h5>
+          <div class="chk on"><i></i><span>Pain et œufs</span></div>
+          <div class="chk"><i></i><span>Cadeau pour Julie</span></div>
+          <div class="chk"><i></i><span>Appeler le plombier</span></div>
+        </div>
+        <div class="tools"><span>B &nbsp;I &nbsp;S &nbsp;✎ &nbsp;H &nbsp;☰ &nbsp;☑</span><span>🪶 &nbsp;🔍</span></div>
+      </div>
+      <div class="muted" style="font-size:8.6pt;text-align:right;margin-top:2mm">En haut : nouvelle note, épingler, replier, options, fermer.</div>
+    </div>
+  </div>
+  <h3>Les gestes utiles</h3>
+  <ul class="clean">
+    <li><b>Déplacer</b> : attrape la barre du haut. <b>Redimensionner</b> : tire un bord.</li>
+    <li><b>Replier</b> une note : double-clic sur sa barre du haut.</li>
+    <li><b>Toujours au premier plan</b> : l'épingle 📌 (ou <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>D</kbd>).</li>
+    <li><b>Couleur, rappel, projet, mode fantôme, dupliquer…</b> : le bouton <b>⋯</b>.</li>
+    <li><b>Fermer ≠ supprimer</b> : une note fermée reste rangée dans la liste de toutes les notes.
+      Pour la supprimer : <b>⋯ → Corbeille</b>.</li>
+  </ul>
+</section>
+
+<!-- ============ 3. RETROUVER ============ -->
+<section>
+  <h2><span class="n">3</span>Retrouver et ranger</h2>
+  <p>La fenêtre <b>Toutes les notes</b> (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>K</kbd> ou clic sur l'icône de Plume) rassemble tout.</p>
+  <ul class="clean">
+    <li><b>Rechercher</b> : tape quelques mots dans la barre du haut.</li>
+    <li><b>Trier</b> : par date de modification ou de création (regroupées par « Aujourd'hui », « Hier »…), notes ouvertes d'abord, ou par titre.</li>
+    <li><b>Notes ouvertes</b> : elles ont un contour vert et le badge <span style="color:var(--green);font-weight:600">● Ouverte</span>. L'œil sur chaque carte ouvre ou ferme la note sur le bureau.</li>
+    <li><b>Projets</b> : crée-en un avec le <b>+</b> à côté de « Projets », puis <b>glisse une note dessus</b>. L'écran 🖥 à côté d'un projet n'affiche que ses notes sur le bureau.</li>
+    <li><b>Tags</b> : écris <b>#idée</b> ou <b>#boulot</b> dans une note ; les tags apparaissent dans la colonne de gauche.</li>
+    <li><b>Aimants</b> : approche deux notes l'une de l'autre, elles s'accrochent et bougent ensemble. Survole le petit aimant vert en haut de la note : <b>Détacher</b> libère cette note, <b>Tout séparer</b> libère tout le groupe. Les aimants se désactivent dans les réglages.</li>
+    <li><b>Ranger les notes</b> : remet toutes les notes ouvertes en colonnes bien alignées.</li>
+  </ul>
+</section>
+
+<!-- ============ 4. PLUMO ============ -->
+<section>
+  <h2><span class="n">4</span>Plumo, la mascotte</h2>
+  <div class="fig">
+    <svg class="plumo" viewBox="0 0 120 120">
+      <path d="M60 22C58 8 70 2 80 6c-8 2-12 8-12 16" fill="#c9c2ff"/><path d="M56 22c-6-10-2-18 4-20-2 6 0 12 4 18" fill="#b3a9ff"/>
+      <path d="M60 20c28 0 46 22 46 50 0 24-20 38-46 38S14 94 14 70c0-28 18-50 46-50z" fill="url(#b)"/>
+      <g fill="#1e1b4b"><ellipse cx="44" cy="52" rx="4.6" ry="6"/><ellipse cx="76" cy="52" rx="4.6" ry="6"/></g>
+      <path d="M52 70q8 6 16 0" stroke="#1e1b4b" stroke-width="3.2" fill="none" stroke-linecap="round"/>
+    </svg>
+    <div>
+      <p>Plumo se pose sur ton bureau, près de tes notes. La pastille indique le nombre de tâches qu'il te reste.</p>
+      <ul class="clean">
+        <li><b>Clique</b> sur lui : nouvelle note, toutes les notes, afficher/masquer, ranger, une astuce.</li>
+        <li><b>Glisse-le</b> où tu veux : il retient sa place.</li>
+        <li>Il te gêne ? <b>Ranger Plumo</b> dans son menu. Pour le faire revenir : clic droit sur l'icône de Plume → <b>Plumo sur le bureau</b>.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 5. IA ============ -->
+<section>
+  <h2><span class="n">5</span>L'assistant IA <span class="muted" style="font-size:11pt;font-weight:400">— optionnel</span></h2>
+  <p>Dans chaque note, la petite tête de Plumo en bas à droite ouvre l'assistant. Il travaille sur le texte sélectionné, ou sur toute la note.</p>
+  <div class="fig">
+    <div class="ai-menu">
+      <div class="s">Sur toute la note · Qwen 3 4B</div>
+      <div class="g">
+        <span>Corriger l'orthographe</span><span>Rendre plus clair</span>
+        <span>Raccourcir</span><span>Ton professionnel</span>
+        <span>En checklist</span><span>Extraire les tâches</span>
+        <span>Résumer</span><span>Traduire</span>
+      </div>
+    </div>
+    <div>
+      <p>Le résultat s'affiche d'abord en <b>aperçu</b> : tu choisis <b>Remplacer</b>, <b>Insérer dessous</b> ou <b>Annuler</b>. <kbd>Ctrl</kbd>+<kbd>Z</kbd> annule toujours.</p>
+      <p>Tu peux aussi <b>poser une question</b> sur la note : « Qu'est-ce qu'il me reste à faire ? ».</p>
+    </div>
+  </div>
+  <h3>L'activer (une seule fois, environ 10 minutes)</h3>
+  <ol class="steps">
+    <li>Installe <b>Ollama</b>, gratuit : <b>ollama.com/download</b> (le bouton est aussi dans Plume).</li>
+    <li>Reviens dans Plume : il détecte Ollama tout seul et propose <b>Installer Qwen 3 4B</b> (2,5 Go à télécharger).</li>
+    <li>C'est tout. Clique sur Plumo en bas d'une note.</li>
+  </ol>
+  <div class="box ok">
+    <b>Et mes données ?</b>
+    L'IA tourne <b>entièrement sur ton PC</b> : aucun texte n'est envoyé sur Internet, aucun compte, aucun abonnement.
+    Il faut environ 8 Go de mémoire. Sans carte graphique, compte quelques secondes par action ; le texte s'écrit au fur et à mesure.
+    Pour une rédaction plus soignée (mais plus lente), les réglages proposent <b>Ministral 3 8B</b> sur les PC de 16 Go et plus.
+  </div>
+  <p class="muted">Sans IA, le correcteur de Windows souligne déjà les fautes : clic droit sur un mot souligné pour le corriger.</p>
+</section>
+
+<!-- ============ 6. SAUVEGARDE ============ -->
+<section>
+  <h2><span class="n">6</span>Sauvegarder et changer de PC</h2>
+  <p>Tu n'as <b>rien à faire</b> : chaque lettre tapée est enregistrée, et une copie de sécurité est faite chaque jour (les 10 dernières sont gardées).</p>
+  <p>Dans <b>Toutes les notes → Réglages → Sauvegarde de mes notes</b> :</p>
+  <table>
+    <tr><td><b>Exporter mes notes…</b></td><td>Crée un fichier <b>.json</b> avec toutes tes notes et tes projets. Range-le sur une clé USB, OneDrive, etc.</td></tr>
+    <tr><td><b>Importer…</b></td><td>Ajoute les notes d'un fichier exporté (par exemple sur un nouveau PC). Rien n'est effacé : les notes en double gardent la version la plus récente.</td></tr>
+    <tr><td><b>Restaurer</b> (dans la liste)</td><td>Revient à une copie de sécurité automatique. Tes notes actuelles sont mises de côté avant.</td></tr>
+    <tr><td><b>Ouvrir le dossier</b></td><td>Montre où sont stockées tes notes sur le disque.</td></tr>
+  </table>
+  <h3>Changer de PC en 3 étapes</h3>
+  <ol class="steps">
+    <li>Sur l'ancien PC : <b>Exporter mes notes…</b> vers une clé USB ou OneDrive.</li>
+    <li>Sur le nouveau PC : installe Plume (partie 1).</li>
+    <li><b>Importer…</b> et choisis le fichier. Tes notes sont dans « Toutes les notes ».</li>
+  </ol>
+  <div class="box tip"><b>Mises à jour</b>Quand une nouvelle version sort, Plume te la propose dans une petite fenêtre : un clic sur <b>Mettre à jour</b> et c'est fait. Tes notes sont conservées.</div>
+</section>
+
+<!-- ============ 7. RACCOURCIS ============ -->
+<section>
+  <h2><span class="n">7</span>Raccourcis clavier</h2>
+  <div class="grid2">
+    <table>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd></td><td>Nouvelle note, depuis n'importe où</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>K</kbd></td><td>Toutes les notes / recherche</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd></td><td>Nouvelle note</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>W</kbd></td><td>Fermer la note</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>T</kbd></td><td>Rouvrir la dernière note fermée</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>D</kbd></td><td>Épingler au premier plan</td></tr>
+    </table>
+    <table>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>1</kbd></td><td>Case à cocher</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>T</kbd></td><td>Titre</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd> / <kbd>I</kbd></td><td>Gras / italique</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>↑</kbd> / <kbd>↓</kbd></td><td>Tout replier / tout déplier</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+clic</td><td>Ouvrir un lien</td></tr>
+      <tr><td>Double-clic sur la barre</td><td>Replier la note</td></tr>
+    </table>
+  </div>
+</section>
+
+<!-- ============ 8. FAQ ============ -->
+<section>
+  <h2><span class="n">8</span>Questions fréquentes</h2>
+  <h3>Mes notes ont disparu du bureau !</h3>
+  <p>Elles sont juste masquées. Clic droit sur l'icône de Plume → <b>Afficher les notes</b>. Toutes tes notes sont aussi dans « Toutes les notes ».</p>
+  <h3>J'ai fermé une note par erreur.</h3>
+  <p><kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>T</kbd> la rouvre. Une note supprimée est dans la <b>Corbeille</b>, d'où tu peux la restaurer.</p>
+  <h3>Je ne veux pas que Plume démarre avec Windows.</h3>
+  <p>Réglages → <b>Lancer au démarrage de Windows</b>, ou clic droit sur l'icône → décoche <b>Lancer au démarrage</b>.</p>
+  <h3>L'assistant dit « Ollama ne répond pas ».</h3>
+  <p>Ollama doit être lancé (il démarre normalement avec Windows ; sinon ouvre « Ollama » depuis le menu Démarrer), puis réessaie.</p>
+  <h3>Comment désinstaller ?</h3>
+  <p>Paramètres Windows → Applications → <b>Plume</b> → Désinstaller. Pense à <b>exporter tes notes</b> avant si tu veux les garder.</p>
+  <h3>Plume est-il vraiment gratuit ?</h3>
+  <p>Oui : pas de compte, pas de pub, pas d'abonnement, et tes notes ne quittent jamais ton ordinateur.</p>
+</section>
+
+</body>
+</html>
