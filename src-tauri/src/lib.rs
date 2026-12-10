@@ -344,7 +344,7 @@ fn show_hub(app: &AppHandle) {
         .decorations(false)
         .transparent(true)
         .shadow(true)
-        .inner_size(1000.0, 680.0)
+        .inner_size(1060.0, 760.0)
         .min_inner_size(600.0, 440.0)
         .center()
         .visible(false)

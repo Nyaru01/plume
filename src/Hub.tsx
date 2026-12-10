@@ -62,7 +62,7 @@ export default function Hub() {
   return (
     <div className="hub">
       <header className="hub-bar" onMouseDown={drag}>
-        <div className="brand"><div className="logo" /> Plume</div>
+        <div className="brand"><Logo /> Plume</div>
         <div className="search">
           <Search size={15} />
           <input ref={input} value={q} onChange={(e) => { setQ(e.target.value); if (tab === "settings") setTab("notes"); }}
@@ -111,6 +111,23 @@ export default function Hub() {
         </main>
       </div>
     </div>
+  );
+}
+
+export function Logo({ size = 24 }: { size?: number }) {
+  return (
+    <svg className="logo" width={size} height={size} viewBox="0 0 512 512" aria-hidden>
+      <defs>
+        <linearGradient id="lg-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#8b7bff" /><stop offset="1" stopColor="#4338ca" /></linearGradient>
+        <mask id="lg-m">
+          <path d="M404 96C300 98 206 168 186 300l-14 58C262 352 360 300 410 196c18-38 16-74-6-100z" fill="#fff" />
+          <path d="M352 296l-58-30M392 222l-48-10M226 176l30 46" stroke="#000" strokeWidth="13" strokeLinecap="round" />
+        </mask>
+      </defs>
+      <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#lg-bg)" />
+      <rect width="512" height="512" fill="#fff" mask="url(#lg-m)" />
+      <path d="M118 410C200 330 300 220 396 110" stroke="#4f46e5" strokeWidth="15" strokeLinecap="round" fill="none" />
+    </svg>
   );
 }
 
