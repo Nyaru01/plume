@@ -143,6 +143,8 @@ pub struct Note {
     pub trashed: bool,
     pub tags: Vec<String>,
     pub reminder: Option<i64>,
+    /// Le rappel est passé et la notification a été envoyée : la note est « en retard ».
+    pub reminded: bool,
     pub created: i64,
     pub updated: i64,
 }
@@ -169,6 +171,7 @@ impl Default for Note {
             trashed: false,
             tags: vec![],
             reminder: None,
+            reminded: false,
             created: t,
             updated: t,
         }
@@ -452,6 +455,9 @@ fn update_note(app: AppHandle, st: S, id: String, patch: Value) -> Result<(), St
             }
         }
         let mut n: Note = serde_json::from_value(v).map_err(|e| e.to_string())?;
+        if patch.get("reminder").is_some() && patch.get("reminded").is_none() {
+            n.reminded = false;
+        }
         if ["content", "color", "tags", "reminder", "project"].iter().any(|k| patch.get(*k).is_some()) {
             n.updated = now();
         }
@@ -459,6 +465,7 @@ fn update_note(app: AppHandle, st: S, id: String, patch: Value) -> Result<(), St
         st.persist(&db);
     }
     let _ = app.emit_to("hub", "notes-changed", ());
+    let _ = app.emit_to("plumo", "notes-changed", ());
     Ok(())
 }
 
@@ -1456,8 +1463,8 @@ fn reminder_loop(app: AppHandle) {
             let t = now();
             let mut v = vec![];
             for n in db.notes.iter_mut() {
-                if matches!(n.reminder, Some(r) if r <= t) && !n.trashed {
-                    n.reminder = None;
+                if matches!(n.reminder, Some(r) if r <= t) && !n.reminded && !n.trashed {
+                    n.reminded = true;
                     n.open = true;
                     n.archived = false;
                     v.push(n.clone());

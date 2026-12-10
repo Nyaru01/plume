@@ -133,6 +133,7 @@ fn merge(db: &mut Db, sh: &Shared) -> (bool, Vec<String>, Vec<String>) {
                 l.color = r.color.clone();
                 l.tags = r.tags.clone();
                 l.reminder = r.reminder;
+                l.reminded = r.reminded;
                 l.project = r.project.clone();
                 l.archived = r.archived;
                 l.trashed = r.trashed;

@@ -4,7 +4,7 @@ export type Note = {
   id: string; content: string; text: string; color: string;
   x: number; y: number; w: number; h: number;
   pinned: boolean; collapsed: boolean; ghost: boolean; group: string | null; project: string | null; open: boolean; archived: boolean; trashed: boolean;
-  tags: string[]; reminder: number | null; created: number; updated: number;
+  tags: string[]; reminder: number | null; reminded?: boolean; created: number; updated: number;
 };
 export type Settings = { initialized: boolean; theme: "system" | "light" | "dark"; defaultColor: string; fontSize: number; aiUrl?: string; aiModel?: string; showPlumo?: boolean; magnets?: boolean; tourDone?: boolean; plumoX?: number; plumoY?: number; syncDir?: string; avatar?: string; avatarColor?: string; avatarName?: string };
 
@@ -106,3 +106,46 @@ export const sync = {
   setDir: (dir: string) => invoke<SyncInfo>("set_sync_dir", { dir }),
   openOneDrive: () => invoke<void>("open_onedrive"),
 };
+
+/** Rappel dont la date est passée. */
+export const isLate = (n: { reminder: number | null }) => !!n.reminder && n.reminder <= Date.now();
+
+/** « il y a 2 h », « depuis hier »… pour un rappel en retard. */
+export const lateBy = (t: number) => {
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 60) return `en retard de ${Math.max(1, m)} min`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `en retard de ${h} h`;
+  const d = Math.round(h / 24);
+  return d === 1 ? "en retard depuis hier" : `en retard de ${d} jours`;
+};
+
+/** Reporter un rappel : dans 1 h, ce soir 18 h, demain 9 h. */
+export const snoozeTimes = () => {
+  const now = new Date();
+  const tonight = new Date(now); tonight.setHours(18, 0, 0, 0);
+  const tomorrow = new Date(now); tomorrow.setDate(now.getDate() + 1); tomorrow.setHours(9, 0, 0, 0);
+  const opts: { label: string; t: number }[] = [{ label: "Dans 1 h", t: Date.now() + 3600_000 }];
+  if (tonight.getTime() - Date.now() > 3600_000) opts.push({ label: "Ce soir 18 h", t: tonight.getTime() });
+  opts.push({ label: "Demain 9 h", t: tomorrow.getTime() });
+  return opts;
+};
+
+export type OpenTask = { noteId: string; note: string; text: string; late: boolean };
+/** Les cases non cochées de toutes les notes actives, celles des notes en retard d'abord. */
+export function openTasks(notes: Note[]): OpenTask[] {
+  const out: OpenTask[] = [];
+  const dp = new DOMParser();
+  for (const n of notes) {
+    if (n.archived || n.trashed || !n.content.includes('data-checked="false"')) continue;
+    const doc = dp.parseFromString(n.content, "text/html");
+    const title = n.text.split("\n").find((l) => l.trim())?.trim() || "Note";
+    doc.querySelectorAll('li[data-checked="false"]').forEach((li) => {
+      const clone = li.cloneNode(true) as HTMLElement;
+      clone.querySelectorAll("ul, ol").forEach((x) => x.remove());
+      const text = clone.textContent?.trim();
+      if (text) out.push({ noteId: n.id, note: title, text, late: isLate(n) });
+    });
+  }
+  return out.sort((a, b) => Number(b.late) - Number(a.late));
+}

@@ -33,7 +33,7 @@ function taskStats(doc: PMNode) {
   return { done, total };
 }
 import { AiButton } from "./Ai";
-import { api, COLORS, Note, tagsOf, fmtDate, ago, groupColor, projects as projApi, Project } from "./api";
+import { api, COLORS, Note, tagsOf, fmtDate, ago, groupColor, projects as projApi, Project, isLate, lateBy, snoozeTimes } from "./api";
 
 const BAR = 46;
 
@@ -155,7 +155,7 @@ export default function NoteView({ id }: { id: string }) {
     });
     const un = listen("note-external", async () => {
       const n = await api.note(id);
-      if (n) setNote((o) => (o ? { ...o, reminder: n.reminder, color: n.color, pinned: n.pinned, group: n.group, project: n.project } : n));
+      if (n) setNote((o) => (o ? { ...o, reminder: n.reminder, reminded: n.reminded, color: n.color, pinned: n.pinned, group: n.group, project: n.project } : n));
     });
     const un3 = listen("note-remote", async () => {
       const n = await api.note(id);
@@ -247,6 +247,7 @@ export default function NoteView({ id }: { id: string }) {
               <button className="linked-all" title="Séparer toutes les notes de ce groupe" onClick={() => invoke("unlink_group", { id })}>Tout séparer</button>
             </span>
           )}
+          {isLate(note) && <span className="bar-late" title={`Rappel ${lateBy(note.reminder!)}`}><Bell size={12} /></span>}
           {stats.total > 0 && <Progress {...stats} burst={burst} />}
           <span className="bar-date">{ago(note.updated)}</span>
           {note.collapsed && <span className="bar-title">{note.text.split("\n").find((l) => l.trim()) || "Note"}</span>}
@@ -272,11 +273,7 @@ export default function NoteView({ id }: { id: string }) {
         <Toolbar editor={editor} />
         <div className="tools-right">
           <AiButton editor={editor} />
-          {note.reminder && (
-            <button className="chip" title="Supprimer le rappel" onClick={() => patch({ reminder: null })}>
-              <Bell size={12} /> {fmtDate(note.reminder)}
-            </button>
-          )}
+          {note.reminder && <ReminderChip at={note.reminder} set={(t) => patch({ reminder: t })} />}
           <IconBtn title="Rechercher (Ctrl+K)" onClick={() => api.hub()}><Search size={14} /></IconBtn>
         </div>
       </footer>
@@ -440,4 +437,26 @@ function shrink(f: File, max = 1400): Promise<string> {
     img.onerror = () => { URL.revokeObjectURL(url); ko(new Error("image illisible")); };
     img.src = url;
   }).then((s) => (s as string) || new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(r.result as string); r.readAsDataURL(f); }));
+}
+
+/** Rappel en bas de la note : discret s'il est à venir, rouge et actionnable s'il est passé. */
+function ReminderChip({ at, set }: { at: number; set: (t: number | null) => void }) {
+  const [, tick] = useState(0);
+  const [open, setOpen] = useState(false);
+  useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 30_000); return () => clearInterval(t); }, []);
+  const late = at <= Date.now();
+  return (
+    <span className="rem-wrap">
+      <button className={`chip ${late ? "late" : ""}`} title={late ? "Rappel passé : reporter ou marquer comme fait" : "Rappel : cliquer pour le reporter ou le retirer"} onClick={() => setOpen((o) => !o)}>
+        <Bell size={12} /> {late ? lateBy(at) : fmtDate(at)}
+      </button>
+      {open && (
+        <div className="rem-pop" onMouseLeave={() => setOpen(false)}>
+          <span className="rem-head">{late ? "Reporter à" : "Déplacer à"}</span>
+          {snoozeTimes().map((o) => <button key={o.label} onClick={() => { set(o.t); setOpen(false); }}>{o.label}</button>)}
+          <button className="rem-done" onClick={() => { set(null); setOpen(false); }}>{late ? "C'est fait" : "Retirer le rappel"}</button>
+        </div>
+      )}
+    </span>
+  );
 }

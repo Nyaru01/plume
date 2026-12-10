@@ -6,9 +6,9 @@ import {
   ArchiveRestore, RotateCcw, Eye, EyeOff, Keyboard, FolderOpen, ArrowUpDown,
 } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
-import { RefreshCw, LayoutGrid, Square, Copy } from "lucide-react";
+import { RefreshCw, LayoutGrid, Square, Copy, Pencil } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { api, COLORS, Note, Settings, norm, ago, fmtDate, updates, projects as projApi, Project, PROJECT_COLORS, ai, AiStatus, backups, BackupInfo, setPlumo, sync, SyncInfo } from "./api";
+import { api, COLORS, Note, Settings, norm, ago, fmtDate, updates, projects as projApi, Project, PROJECT_COLORS, ai, AiStatus, backups, BackupInfo, setPlumo, sync, SyncInfo, isLate, lateBy } from "./api";
 import { emit } from "@tauri-apps/api/event";
 import { FolderKanban, Monitor } from "lucide-react";
 import { PlumoIcon, AiSetup } from "./Ai";
@@ -80,6 +80,7 @@ export default function Hub() {
 
   const active = notes.filter((n) => !n.archived && !n.trashed);
   const todo = active.reduce((s, n) => s + openTasks(n), 0);
+  const late = active.filter(isLate).length;
   const done = active.reduce((s, n) => s + doneTasks(n), 0);
   const hour = new Date().getHours();
   const mood: Mood = hour >= 23 || hour < 6 ? "sleepy" : done > 0 && todo === 0 ? "happy" : "idle";
@@ -179,7 +180,7 @@ export default function Hub() {
                   <Mascot mood={mood} />
                   <div>
                     <h1>{greeting()} 👋</h1>
-                    <p>{todo > 0 ? `${todo} tâche${todo > 1 ? "s" : ""} à faire` : done > 0 ? "Tout est coché, bravo !" : "Rien d'urgent pour l'instant"} · {active.length} note{active.length > 1 ? "s" : ""}</p>
+                    <p>{late > 0 && <b className="hero-late"><Bell size={13} /> {late} rappel{late > 1 ? "s" : ""} en retard · </b>}{todo > 0 ? `${todo} tâche${todo > 1 ? "s" : ""} à faire` : done > 0 ? "Tout est coché, bravo !" : "Rien d'urgent pour l'instant"} · {active.length} note{active.length > 1 ? "s" : ""}</p>
                   </div>
                 </div>
               ) : (
@@ -233,8 +234,16 @@ function NewProject({ n, done }: { n: number; done: (p: Project | null) => void 
 
 function ProjectActions({ p, onDeleted }: { p: Project; onDeleted: () => void }) {
   const [confirm, setConfirm] = useState(false);
+  const [name, setName] = useState(p.name);
+  useEffect(() => setName(p.name), [p.id, p.name]);
+  const rename = () => { const v = name.trim(); if (!v) setName(p.name); else if (v !== p.name) projApi.save({ ...p, name: v }); };
   return (
     <div className="proj-actions">
+      <label className="proj-rename" title="Renommer le projet">
+        <Pencil size={12} />
+        <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onBlur={rename}
+          onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { setName(p.name); e.stopPropagation(); } }} />
+      </label>
       {PROJECT_COLORS.map((c) => (
         <button key={c} className={`proj-sw ${p.color === c ? "sel" : ""}`} style={{ background: c }} title="Couleur du projet"
           onClick={() => projApi.save({ ...p, color: c })} />
@@ -321,7 +330,7 @@ function Card({ n, tab, i, sort, project, onDrag }: { n: Note; tab: Tab; i: numb
           {n.open && tab === "notes" && <span className="open-badge" title="Cette note est affichée sur le bureau"><span className="open-dot" />Ouverte</span>}
           {project && <span className="proj-chip"><span className="proj-dot" style={{ background: project.color }} />{project.name}</span>}
           {n.pinned && <Pin size={11} />}
-          {n.reminder && <span className="chip sm"><Bell size={10} />{fmtDate(n.reminder)}</span>}
+          {n.reminder && <span className={`chip sm ${isLate(n) ? "late" : ""}`}><Bell size={10} />{isLate(n) ? lateBy(n.reminder) : fmtDate(n.reminder)}</span>}
           {n.tags.slice(0, 3).map((t) => <span key={t} className="tag">#{t}</span>)}
           <span className="when" title={`Créée ${fmtDate(n.created)} · modifiée ${fmtDate(n.updated)}`}>{sort === "created" ? `créée ${ago(n.created)}` : ago(n.updated)}</span>
         </div>
