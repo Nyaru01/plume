@@ -12,6 +12,7 @@
     "core:window:allow-set-focus",
     "core:window:allow-close",
     "core:window:allow-minimize",
+    "core:window:allow-unminimize",
     "core:window:allow-set-position",
     "dialog:default",
     "opener:default",

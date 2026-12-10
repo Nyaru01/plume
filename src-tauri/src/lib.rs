@@ -185,13 +185,14 @@ pub struct Settings {
     pub ai_model: String,
     pub show_plumo: bool,
     pub magnets: bool,
+    pub tour_done: bool,
     pub plumo_x: f64,
     pub plumo_y: f64,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { initialized: false, theme: "system".into(), default_color: "paper".into(), font_size: 15, ai_url: String::new(), ai_model: String::new(), show_plumo: true, magnets: true, plumo_x: -1.0, plumo_y: -1.0 }
+        Settings { initialized: false, theme: "system".into(), default_color: "paper".into(), font_size: 15, ai_url: String::new(), ai_model: String::new(), show_plumo: true, magnets: true, tour_done: false, plumo_x: -1.0, plumo_y: -1.0 }
     }
 }
 
@@ -991,6 +992,7 @@ const PLUMO_H: f64 = 100.0;
 
 fn open_plumo(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("plumo") {
+        let _ = w.unminimize();
         let _ = w.show();
         return;
     }
@@ -1409,7 +1411,7 @@ pub fn run() {
             }
             let autostart = std::env::args().any(|a| a == "--autostart");
             let any_open = h.webview_windows().keys().any(|l| l.starts_with("note-"));
-            if !autostart && !any_open {
+            if first || (!autostart && !any_open) {
                 show_hub(&h);
             }
             let hu = h.clone();

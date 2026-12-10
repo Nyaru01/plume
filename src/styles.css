@@ -547,3 +547,80 @@ section + section .grp-label { margin-top: 10px; }
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 45%, transparent); }
 .linked-wrap:hover .linked-all { display: inline-block; }
 .linked-all:hover { background: var(--danger); color: #fff; }
+
+/* ---------- visite guidée ---------- */
+.tour-back { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: rgba(20, 18, 30, .45); backdrop-filter: blur(3px); animation: fadein .2s ease-out; }
+@keyframes fadein { from { opacity: 0; } }
+.tour { position: relative; width: min(520px, calc(100vw - 40px)); border-radius: 20px; overflow: hidden; background: var(--panel); color: var(--ink);
+  box-shadow: 0 30px 80px rgba(0,0,0,.35), 0 0 0 1px var(--line); animation: tour-in .28s cubic-bezier(.2,.9,.3,1.2); }
+@keyframes tour-in { from { opacity: 0; transform: translateY(14px) scale(.97); } }
+.tour-art { height: 200px; display: grid; place-items: center; position: relative; overflow: hidden;
+  background: radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%), color-mix(in srgb, var(--accent) 6%, var(--panel));
+  animation: fadein .3s ease-out; }
+.tour-body { padding: 18px 26px 6px; }
+.tour-step { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); }
+.tour-body h2 { margin: 4px 0 8px; font-size: 21px; letter-spacing: -.01em; animation: tour-txt .3s ease-out; }
+.tour-body p { margin: 0; min-height: 66px; font-size: 14px; line-height: 1.55; color: var(--ink-2); animation: tour-txt .3s .04s ease-out both; }
+@keyframes tour-txt { from { opacity: 0; transform: translateX(10px); } }
+.tour-body .ti { vertical-align: -2px; color: var(--accent); }
+.tk { font: 600 11.5px "Cascadia Mono", Consolas, monospace; padding: 1px 6px; border-radius: 5px; background: color-mix(in srgb, var(--ink) 10%, var(--panel)); color: var(--ink); box-shadow: inset 0 -2px 0 var(--line), 0 0 0 1px var(--line); white-space: nowrap; }
+.tour-foot { display: flex; align-items: center; justify-content: space-between; padding: 16px 22px 14px 26px; }
+.tour-dots { display: flex; gap: 6px; }
+.tour-dots button { width: 7px; height: 7px; padding: 0; border-radius: 99px; background: var(--line); transition: width .25s, background .25s; }
+.tour-dots button.done { background: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.tour-dots button.on { width: 22px; background: var(--accent); }
+.tour-btns { display: flex; gap: 8px; align-items: center; }
+.tour-next { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 16px; border-radius: 10px; font-weight: 600; font-size: 13.5px; color: #fff; background: var(--accent);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 40%, transparent); transition: transform .1s, filter .15s; }
+.tour-next:hover { filter: brightness(1.08); } .tour-next:active { transform: scale(.97); }
+.tour-prev { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line); }
+.tour-prev:hover, .tour-skip:hover { background: var(--hover); }
+.tour-skip { height: 36px; padding: 0 12px; border-radius: 10px; color: var(--ink-3); font-size: 13px; }
+.tour-kbd { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px; font-size: 11px; color: var(--ink-3); border-top: 1px solid var(--line); }
+
+/* illustrations */
+.ta-hello .mascot { animation: ta-bob 2.4s ease-in-out infinite; }
+@keyframes ta-bob { 50% { transform: translateY(-8px) rotate(-3deg); } }
+.ta-note { width: 190px; padding: 0 14px 12px; border-radius: 12px; background: #fbf8f2; color: #2a2722; font-size: 12.5px; text-align: left;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.06), 0 10px 26px rgba(0,0,0,.16); }
+.ta-note .ta-bar { display: flex; align-items: center; justify-content: space-between; height: 24px; margin: 0 -14px 6px; padding: 0 10px; border-top: 4px solid #c9b48a; border-radius: 12px 12px 0 0; }
+.ta-note .ta-bar i { width: 7px; height: 7px; border-radius: 50%; background: #b8b2a7; }
+.ta-note .ta-bar span { width: 40px; height: 5px; border-radius: 3px; background: #e2ddd3; }
+.ta-note b { display: block; margin-bottom: 4px; font-size: 14px; }
+.ta-note p { margin: 0; color: #6b665e; }
+.ta-chk { display: flex; align-items: center; gap: 7px; margin: 4px 0; }
+.ta-chk i { width: 13px; height: 13px; flex: none; border-radius: 4px; border: 1.6px solid #9b958b; }
+.ta-chk.on i { animation: ta-check .25s ease-out both; animation-delay: inherit; }
+.ta-chk.on { animation: ta-strike .25s ease-out both; }
+@keyframes ta-check { to { background: #2f9e62; border-color: #2f9e62; } }
+@keyframes ta-strike { to { color: #a39e95; text-decoration: line-through; } }
+.ta-row { display: flex; align-items: center; gap: 18px; }
+.ta-badge { width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; color: var(--accent); background: var(--panel); box-shadow: 0 6px 18px rgba(0,0,0,.12);
+  animation: ta-drop .6s 1.4s cubic-bezier(.3,1.4,.5,1) both; }
+@keyframes ta-drop { from { opacity: 0; transform: translate(30px, -30px) rotate(12deg); } }
+.ta-keys { position: relative; display: flex; gap: 8px; margin-top: 64px; }
+.ta-keys > span { min-width: 54px; height: 46px; padding: 0 10px; display: grid; place-items: center; border-radius: 10px; font: 600 14px "Segoe UI", sans-serif; color: var(--ink);
+  background: var(--panel); box-shadow: inset 0 -4px 0 var(--line), 0 0 0 1px var(--line), 0 6px 14px rgba(0,0,0,.08); animation: ta-press 2.6s infinite; }
+.ta-keys > span:nth-child(2) { animation-delay: .1s; } .ta-keys > span.hit { animation-delay: .2s; }
+@keyframes ta-press { 10%, 30% { transform: translateY(3px); box-shadow: inset 0 -1px 0 var(--line), 0 0 0 1px var(--accent); } 40% { transform: none; } }
+.ta-pop { position: absolute; left: 50%; top: -6px; transform: translate(-50%, 0); animation: ta-pop 2.6s infinite; pointer-events: none; }
+.ta-pop .ta-note { width: 150px; }
+@keyframes ta-pop { 0%, 30% { opacity: 0; transform: translate(-50%, 20px) scale(.8); } 42%, 85% { opacity: 1; transform: translate(-50%, -70px) scale(1); } 100% { opacity: 0; transform: translate(-50%, -78px) scale(1); } }
+.ta-magnet { position: relative; width: 240px; height: 120px; }
+.ta-mini { position: absolute; top: 10px; width: 100px; height: 100px; border-radius: 10px; background: #fbf8f2; border-top: 4px solid #c9b48a; box-shadow: 0 8px 20px rgba(0,0,0,.14); }
+.ta-mini.a { left: 0; } .ta-mini.b { right: 0; border-top-color: #8fb8a6; animation: ta-snap 3s ease-in-out infinite; }
+@keyframes ta-snap { 0%, 15% { transform: translateX(0); } 45%, 80% { transform: translateX(-26px); box-shadow: 0 8px 20px rgba(0,0,0,.14), 0 0 0 2px #3fb27f; } 100% { transform: translateX(0); } }
+.ta-hub { width: 290px; padding: 12px; border-radius: 12px; background: var(--panel); box-shadow: 0 10px 26px rgba(0,0,0,.14), 0 0 0 1px var(--line); }
+.ta-search { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; color: var(--ink-2); background: var(--hover); }
+.ta-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-top: 10px; }
+.ta-cards i { height: 52px; border-radius: 7px; background: #fbf8f2; box-shadow: 0 0 0 1px rgba(0,0,0,.06); animation: ta-dim 2.4s infinite; }
+.ta-cards i.hl { animation: ta-hl 2.4s infinite; }
+@keyframes ta-dim { 40%, 90% { opacity: .35; } }
+@keyframes ta-hl { 40%, 90% { box-shadow: 0 0 0 2px var(--accent); transform: scale(1.06); } }
+.ta-ai { display: flex; align-items: center; gap: 14px; }
+.ta-typed { max-width: 230px; padding: 12px 14px; border-radius: 12px; background: #fbf8f2; color: #2a2722; font-size: 13.5px; box-shadow: 0 10px 26px rgba(0,0,0,.14); }
+.ta-typed s { color: #c0504d; animation: ta-out 3s infinite; }
+.ta-typed b { color: #2f9e62; animation: ta-in 3s infinite; }
+@keyframes ta-out { 0%, 30% { opacity: 1; } 45%, 100% { opacity: 0; font-size: 0; } }
+@keyframes ta-in { 0%, 40% { opacity: 0; font-size: 0; } 55%, 100% { opacity: 1; } }
+.ta-safe { color: var(--accent); animation: ta-bob 2.8s ease-in-out infinite; }

@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow, LogicalSize, PhysicalPosition } from "@tauri-apps/api/window";
-import { listen } from "@tauri-apps/api/event";
+import { listen, emit } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { Plus, LayoutGrid, Eye, EyeOff, Search, Lightbulb, X } from "lucide-react";
+import { Plus, LayoutGrid, Eye, EyeOff, Search, Lightbulb, X, Map as MapIcon } from "lucide-react";
 import Mascot, { Mood, TIPS } from "./Mascot";
 import { api, setPlumo, Note } from "./api";
 
 // Compact window = Plumo alone; open window = Plumo + its menu.
-const CW = 92, CH = 100, OW = 250, OH = 330;
+const CW = 92, CH = 100, OW = 250, OH = 440;
 
 function countTodo(notes: Note[]) {
   let todo = 0;
@@ -33,6 +33,7 @@ export default function PlumoDesk() {
   const mood: Mood = hover || open ? "happy" : hour >= 22 || hour < 7 ? "sleepy" : "idle";
 
   useEffect(() => {
+    document.documentElement.style.background = document.body.style.background = "transparent";
     win.show();
     const load = () => api.notes().then((n) => setTodo(countTodo(n)));
     load();
@@ -41,9 +42,10 @@ export default function PlumoDesk() {
     // remember where the user leaves Plumo (only in compact form)
     let t: number | undefined;
     const u3 = win.onMoved(async ({ payload }) => {
-      if (busy.current) return;
+      if (busy.current || payload.x < -10000 || payload.y < -10000) return;
       clearTimeout(t);
       t = window.setTimeout(async () => {
+        if (await win.isMinimized()) { win.unminimize(); return; }
         const sf = await win.scaleFactor();
         api.setSettings({ plumoX: Math.round(payload.x / sf), plumoY: Math.round(payload.y / sf) });
       }, 500);
@@ -51,27 +53,36 @@ export default function PlumoDesk() {
     return () => { u.then((f) => f()); u2.then((f) => f()); u3.then((f) => f()); };
   }, []);
 
+  const openRef = useRef(false);
+  const sideRef = useRef(side);
   async function toggle(next: boolean) {
-    if (busy.current || next === open) return;
+    if (busy.current || next === openRef.current) return;
     busy.current = true;
-    const sf = await win.scaleFactor();
-    const p = await win.outerPosition();
-    const dx = (OW - CW) * sf, dy = (OH - CH) * sf;
-    if (next) {
-      const x: "left" | "right" = p.x - dx < 0 ? "left" : "right";
-      const y: "top" | "bottom" = p.y - dy < 0 ? "top" : "bottom";
-      setSide({ x, y });
-      await win.setSize(new LogicalSize(OW, OH));
-      await win.setPosition(new PhysicalPosition(x === "right" ? p.x - dx : p.x, y === "bottom" ? p.y - dy : p.y));
-      setOpen(true);
-      await win.setFocus();
-    } else {
-      setOpen(false);
-      setTip(null);
-      await win.setPosition(new PhysicalPosition(side.x === "right" ? p.x + dx : p.x, side.y === "bottom" ? p.y + dy : p.y));
-      await win.setSize(new LogicalSize(CW, CH));
+    openRef.current = next;
+    try {
+      const sf = await win.scaleFactor();
+      const p = await win.outerPosition();
+      const dx = Math.round((OW - CW) * sf), dy = Math.round((OH - CH) * sf);
+      if (next) {
+        const s = { x: (p.x - dx < -8 ? "left" : "right") as "left" | "right", y: (p.y - dy < -8 ? "top" : "bottom") as "top" | "bottom" };
+        sideRef.current = s;
+        setSide(s);
+        await win.setPosition(new PhysicalPosition(s.x === "right" ? p.x - dx : p.x, s.y === "bottom" ? p.y - dy : p.y));
+        await win.setSize(new LogicalSize(OW, OH));
+        setOpen(true);
+        win.setFocus().catch(() => {});
+      } else {
+        setOpen(false);
+        setTip(null);
+        const s = sideRef.current;
+        await win.setSize(new LogicalSize(CW, CH));
+        await win.setPosition(new PhysicalPosition(s.x === "right" ? p.x + dx : p.x, s.y === "bottom" ? p.y + dy : p.y));
+      }
+    } catch (e) {
+      console.error("plumo", e);
+    } finally {
+      setTimeout(() => { busy.current = false; }, 250);
     }
-    setTimeout(() => { busy.current = false; }, 300);
   }
 
   useEffect(() => {
@@ -80,7 +91,7 @@ export default function PlumoDesk() {
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") toggle(false); };
     window.addEventListener("keydown", key);
     return () => { blur.then((f) => f()); window.removeEventListener("keydown", key); };
-  }, [open, side]);
+  }, [open]);
 
   const act = (f: () => unknown) => () => { f(); toggle(false); };
 
@@ -102,6 +113,7 @@ export default function PlumoDesk() {
           </button>
           <button onClick={act(() => invoke("arrange_notes"))}><LayoutGrid size={15} /> Ranger les notes</button>
           <button onClick={() => setTip(TIPS[Math.floor(Math.random() * TIPS.length)])}><Lightbulb size={15} /> Une astuce</button>
+          <button onClick={act(async () => { await api.hub(); setTimeout(() => emit("show-tour"), 700); })}><MapIcon size={15} /> Visite guidée</button>
           <div className="pd-sep" />
           <button className="pd-quiet" onClick={() => setPlumo(false)}><X size={15} /> Ranger Plumo</button>
           <span className="pd-hint">Réactivable depuis l'icône Plume de la barre des tâches.</span>

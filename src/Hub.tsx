@@ -17,6 +17,7 @@ import { save as saveDialog, open as openDialog, ask } from "@tauri-apps/plugin-
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Download, Upload, Save } from "lucide-react";
 import Mascot, { Mood } from "./Mascot";
+import Tour from "./Tour";
 
 const openTasks = (n: Note) => (n.content.match(/data-checked="false"/g) ?? []).length;
 const doneTasks = (n: Note) => (n.content.match(/data-checked="true"/g) ?? []).length;
@@ -34,6 +35,9 @@ export default function Hub() {
   const [q, setQ] = useState("");
   const [over, setOver] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [tour, setTour] = useState(false);
+  useEffect(() => { api.settings().then((st) => { if (!st.tourDone) setTour(true); }); const u = listen("show-tour", () => setTour(true)); return () => { u.then((f) => f()); }; }, []);
+  const endTour = (create: boolean) => { setTour(false); api.setSettings({ tourDone: true }); if (create) api.create(); };
   const moveTo = async (id: string, patch: Partial<Note>, state?: { archived?: boolean; trashed?: boolean }) => {
     if (state) await api.setState(id, state);
     if (Object.keys(patch).length) await api.update(id, patch);
@@ -200,6 +204,7 @@ export default function Hub() {
           )}
         </main>
       </div>
+      {tour && <Tour onClose={endTour} />}
     </div>
   );
 }
@@ -351,6 +356,9 @@ function SettingsPane() {
       <div className="content-head"><h1>Réglages</h1></div>
       <Row title="Lancer au démarrage de Windows" sub="Tes notes réapparaissent à chaque ouverture de session.">
         <button className={`switch ${auto ? "on" : ""}`} onClick={() => { api.setAutostart(!auto); setAuto(!auto); }}><span /></button>
+      </Row>
+      <Row title="Visite guidée" sub="Les bases de Plume en 7 petites étapes.">
+        <button className="pill" onClick={() => emit("show-tour")}>Revoir le tuto</button>
       </Row>
       <Row title="Plumo sur le bureau" sub="La mascotte reste près de tes notes : nouvelle note, recherche, rangement en un clic.">
         <button className={`switch ${s.showPlumo !== false ? "on" : ""}`} onClick={() => { const on = s.showPlumo === false; setS({ ...s, showPlumo: on }); setPlumo(on); }}><span /></button>
