@@ -181,11 +181,13 @@ pub struct Settings {
     pub theme: String,
     pub default_color: String,
     pub font_size: u32,
+    pub ai_url: String,
+    pub ai_model: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { initialized: false, theme: "system".into(), default_color: "paper".into(), font_size: 15 }
+        Settings { initialized: false, theme: "system".into(), default_color: "paper".into(), font_size: 15, ai_url: String::new(), ai_model: String::new() }
     }
 }
 
@@ -833,6 +835,116 @@ fn fx_enabled() -> bool {
     FX.load(Ordering::Relaxed)
 }
 
+// ---------- IA locale (Ollama) ----------
+
+fn ai_base(st: &S) -> (String, String) {
+    let s = st.db.lock().unwrap().settings.clone();
+    let url = if s.ai_url.trim().is_empty() { "http://localhost:11434".to_string() } else { s.ai_url.trim().trim_end_matches('/').to_string() };
+    (url, s.ai_model)
+}
+
+fn ai_client(secs: u64) -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(secs))
+        .build()
+        .unwrap_or_default()
+}
+
+async fn ai_list(url: &str) -> Result<Vec<String>, String> {
+    let r = ai_client(4)
+        .get(format!("{url}/api/tags"))
+        .send()
+        .await
+        .map_err(|_| "Ollama ne répond pas. Est-il lancé ?".to_string())?;
+    let v: Value = r.json().await.map_err(|e| e.to_string())?;
+    Ok(v["models"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect())
+        .unwrap_or_default())
+}
+
+async fn ai_pick_model(url: &str, wanted: &str) -> Result<String, String> {
+    let models = ai_list(url).await?;
+    if !wanted.is_empty() && models.iter().any(|m| m == wanted) {
+        return Ok(wanted.to_string());
+    }
+    models
+        .into_iter()
+        .find(|m| !m.contains("embed"))
+        .ok_or_else(|| "Aucun modèle Ollama installé. Exemple : ollama pull qwen3:4b-instruct".to_string())
+}
+
+#[derive(Serialize)]
+struct AiStatus {
+    ok: bool,
+    models: Vec<String>,
+    model: String,
+    error: Option<String>,
+}
+
+#[tauri::command]
+async fn ai_status(app: AppHandle) -> AiStatus {
+    let st = app.state::<Store>();
+    let (url, wanted) = ai_base(&st);
+    match ai_list(&url).await {
+        Ok(models) => {
+            let model = if models.iter().any(|m| *m == wanted) { wanted } else {
+                models.iter().find(|m| !m.contains("embed")).cloned().unwrap_or_default()
+            };
+            AiStatus { ok: true, models, model, error: None }
+        }
+        Err(e) => AiStatus { ok: false, models: vec![], model: String::new(), error: Some(e) },
+    }
+}
+
+#[tauri::command]
+async fn ai_warmup(app: AppHandle) {
+    let st = app.state::<Store>();
+    let (url, wanted) = ai_base(&st);
+    if let Ok(model) = ai_pick_model(&url, &wanted).await {
+        let _ = ai_client(60)
+            .post(format!("{url}/api/generate"))
+            .json(&serde_json::json!({ "model": model, "keep_alive": "15m" }))
+            .send()
+            .await;
+    }
+}
+
+#[tauri::command]
+async fn ai_run(app: AppHandle, system: String, text: String) -> Result<String, String> {
+    let st = app.state::<Store>();
+    let (url, wanted) = ai_base(&st);
+    let model = ai_pick_model(&url, &wanted).await?;
+    let body = serde_json::json!({
+        "model": model,
+        "stream": false,
+        "think": false,
+        "keep_alive": "15m",
+        "options": { "temperature": 0.2 },
+        "messages": [
+            { "role": "system", "content": system },
+            { "role": "user", "content": text }
+        ]
+    });
+    let r = ai_client(180)
+        .post(format!("{url}/api/chat"))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| "Ollama ne répond pas. Est-il lancé ?".to_string())?;
+    let ok = r.status().is_success();
+    let v: Value = r.json().await.map_err(|e| e.to_string())?;
+    if !ok {
+        return Err(v["error"].as_str().unwrap_or("Erreur Ollama").to_string());
+    }
+    let mut out = v["message"]["content"].as_str().unwrap_or("").to_string();
+    // retire un éventuel bloc de réflexion <think>…</think>
+    if let (Some(a), Some(b)) = (out.find("<think>"), out.find("</think>")) {
+        if b > a { out.replace_range(a..b + 8, ""); }
+    }
+    Ok(out.trim().to_string())
+}
+
 #[tauri::command]
 fn data_dir(st: S) -> String {
     st.dir.display().to_string()
@@ -1012,7 +1124,8 @@ pub fn run() {
             empty_trash, show_hub_cmd, show_all_cmd, hide_all_cmd, get_settings, set_settings,
             get_autostart, set_autostart, fx_enabled, data_dir, check_update, pending_update, install_update,
             reopen_last, duplicate_note, arrange_notes, snap_note, unlink_note,
-            get_projects, save_project, delete_project, focus_project
+            get_projects, save_project, delete_project, focus_project,
+            ai_status, ai_warmup, ai_run
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de Plume")

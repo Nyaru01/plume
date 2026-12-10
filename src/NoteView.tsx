@@ -31,6 +31,7 @@ function taskStats(doc: PMNode) {
   doc.descendants((n) => { if (n.type.name === "taskItem") { total++; if (n.attrs.checked) done++; } });
   return { done, total };
 }
+import { AiButton } from "./Ai";
 import { api, COLORS, Note, tagsOf, fmtDate, ago, groupColor, projects as projApi, Project } from "./api";
 
 function Confetti() {
@@ -264,6 +265,7 @@ export default function NoteView({ id }: { id: string }) {
       <footer className="tools">
         <Toolbar editor={editor} />
         <div className="tools-right">
+          <AiButton editor={editor} />
           {note.reminder && (
             <button className="chip" title="Supprimer le rappel" onClick={() => patch({ reminder: null })}>
               <Bell size={12} /> {fmtDate(note.reminder)}

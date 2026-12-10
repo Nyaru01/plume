@@ -6,7 +6,7 @@ export type Note = {
   pinned: boolean; collapsed: boolean; ghost: boolean; group: string | null; project: string | null; open: boolean; archived: boolean; trashed: boolean;
   tags: string[]; reminder: number | null; created: number; updated: number;
 };
-export type Settings = { initialized: boolean; theme: "system" | "light" | "dark"; defaultColor: string; fontSize: number };
+export type Settings = { initialized: boolean; theme: "system" | "light" | "dark"; defaultColor: string; fontSize: number; aiUrl?: string; aiModel?: string };
 
 export const api = {
   notes: () => invoke<Note[]>("get_notes"),
@@ -79,4 +79,11 @@ export const groupColor = (g: string) => {
   let h = 0;
   for (const ch of g) h = (h * 31 + ch.charCodeAt(0)) % 360;
   return `hsl(${h} 70% 58%)`;
+};
+
+export type AiStatus = { ok: boolean; models: string[]; model: string; error: string | null };
+export const ai = {
+  status: () => invoke<AiStatus>("ai_status"),
+  warmup: () => invoke<void>("ai_warmup").catch(() => {}),
+  run: (system: string, text: string) => invoke<string>("ai_run", { system, text }),
 };

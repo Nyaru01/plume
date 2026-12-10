@@ -8,9 +8,10 @@ import {
 import { getVersion } from "@tauri-apps/api/app";
 import { RefreshCw, LayoutGrid } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { api, COLORS, Note, Settings, norm, ago, fmtDate, updates, projects as projApi, Project, PROJECT_COLORS } from "./api";
+import { api, COLORS, Note, Settings, norm, ago, fmtDate, updates, projects as projApi, Project, PROJECT_COLORS, ai, AiStatus } from "./api";
 import { emit } from "@tauri-apps/api/event";
-import { FolderKanban, Monitor } from "lucide-react";
+import { FolderKanban, Monitor, Sparkles } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import Mascot, { Mood } from "./Mascot";
 
 const openTasks = (n: Note) => (n.content.match(/data-checked="false"/g) ?? []).length;
@@ -297,6 +298,8 @@ function SettingsPane() {
       <Row title="Taille du texte" sub={`${s.fontSize} px`}>
         <input type="range" min={12} max={20} value={s.fontSize} onChange={(e) => up({ fontSize: +e.target.value })} />
       </Row>
+      <div className="side-label"><Sparkles size={13} /> Intelligence artificielle</div>
+      <AiRow />
       <div className="side-label"><Keyboard size={13} /> Raccourcis</div>
       <div className="shortcuts">
         {[["Ctrl+Alt+N", "Nouvelle note (partout)"], ["Ctrl+Alt+K", "Ouvrir la recherche (partout)"], ["Ctrl+N", "Nouvelle note"], ["Ctrl+W", "Fermer la note"],
@@ -311,6 +314,29 @@ function SettingsPane() {
   );
 }
 
+
+function AiRow() {
+  const [st, setSt] = useState<AiStatus | null>(null);
+  const load = () => { setSt(null); ai.status().then(setSt); };
+  useEffect(load, []);
+  const sub = !st ? "Recherche d'Ollama…"
+    : st.ok ? (st.models.length ? `Ollama connecté · ${st.models.length} modèle(s) installé(s). Bouton ✨ en bas de chaque note.` : "Ollama est lancé mais aucun modèle n'est installé (ex. : ollama pull qwen3:4b-instruct).")
+    : "Ollama n'est pas détecté. L'IA reste 100 % locale et gratuite une fois installée.";
+  return (
+    <Row title="Assistant IA (Ollama)" sub={sub}>
+      {st?.ok && st.models.length > 0 ? (
+        <select className="set-ai-select" value={st.model} onChange={(e) => { api.setSettings({ aiModel: e.target.value }); setSt({ ...st, model: e.target.value }); }}>
+          {st.models.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+      ) : st && !st.ok ? (
+        <div style={{ display: "flex", gap: 6 }}>
+          <button className="pill" onClick={() => openUrl("https://ollama.com/download")}>Installer</button>
+          <button className="pill" onClick={load}>Réessayer</button>
+        </div>
+      ) : <button className="pill" onClick={load} disabled={!st}>Actualiser</button>}
+    </Row>
+  );
+}
 function UpdateRow() {
   const [v, setV] = useState("");
   const [state, setState] = useState<"idle" | "busy" | "none" | "error">("idle");

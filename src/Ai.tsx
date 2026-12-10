@@ -1,0 +1,236 @@
+import { useEffect, useRef, useState } from "react";
+import { Editor } from "@tiptap/react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import {
+  Sparkles, SpellCheck, Wand2, Scissors, Briefcase, ListChecks, ListTodo, AlignLeft, Languages, Type,
+  MessageCircleQuestion, Check, Copy, CornerDownLeft, X, Loader2, ArrowUp,
+} from "lucide-react";
+import { ai, AiStatus } from "./api";
+
+const BASE =
+  "Tu es l'assistant d'écriture de l'app de notes Plume. Le texte utilise un Markdown simple : " +
+  "'# ' pour un titre, '- ' pour une puce, '- [ ] ' pour une case à cocher, '- [x] ' pour une case cochée, **gras**. " +
+  "Réponds uniquement avec le résultat, sans phrase d'introduction, sans commentaire, sans bloc de code. " +
+  "Garde la langue du texte d'origine, sauf demande de traduction. ";
+
+type Action = { id: string; label: string; icon: React.ReactNode; prompt: string; mode?: "title" | "ask" };
+
+const ACTIONS: Action[] = [
+  { id: "fix", label: "Corriger l'orthographe", icon: <SpellCheck size={14} />,
+    prompt: "Corrige l'orthographe, la grammaire, les accents et la ponctuation. Ne change ni le style, ni le sens, ni la structure (titres, listes, cases)." },
+  { id: "clear", label: "Rendre plus clair", icon: <Wand2 size={14} />,
+    prompt: "Reformule pour que ce soit plus clair et fluide, sans perdre d'information. Garde la structure (titres, listes, cases)." },
+  { id: "short", label: "Raccourcir", icon: <Scissors size={14} />,
+    prompt: "Raccourcis le texte au maximum en gardant toutes les informations importantes." },
+  { id: "pro", label: "Ton professionnel", icon: <Briefcase size={14} />,
+    prompt: "Réécris le texte sur un ton professionnel et courtois, en gardant le sens et la structure." },
+  { id: "list", label: "Transformer en checklist", icon: <ListChecks size={14} />,
+    prompt: "Transforme le texte en liste de tâches courtes et concrètes, une par ligne, chacune commençant par '- [ ] '. Garde les cases déjà cochées en '- [x] '." },
+  { id: "tasks", label: "Extraire les tâches", icon: <ListTodo size={14} />,
+    prompt: "Extrais uniquement les actions à faire (qui fait quoi, quand si précisé), une par ligne, chacune commençant par '- [ ] '. S'il n'y en a aucune, réponds 'Aucune tâche.'" },
+  { id: "sum", label: "Résumer", icon: <AlignLeft size={14} />,
+    prompt: "Résume le texte en 3 à 5 puces '- ' courtes. N'oublie aucune date, échéance, personne ou chiffre important." },
+  { id: "en", label: "Traduire en anglais", icon: <Languages size={14} />,
+    prompt: "Traduis le texte en anglais naturel, en gardant la structure." },
+  { id: "fr", label: "Traduire en français", icon: <Languages size={14} />,
+    prompt: "Traduis le texte en français naturel, en gardant la structure." },
+  { id: "title", label: "Trouver un titre", icon: <Type size={14} />, mode: "title",
+    prompt: "Propose un titre court (2 à 6 mots) pour cette note. Réponds uniquement avec le titre, sans guillemets ni ponctuation finale." },
+];
+
+/* ---------- conversion texte <-> note ---------- */
+
+function nodeText(n: any): string {
+  return n.textContent ?? "";
+}
+
+/** Serialise the editor (or a selection) to the simple Markdown the model sees. */
+function toMarkdown(editor: Editor, from?: number, to?: number): string {
+  const lines: string[] = [];
+  const doc = editor.state.doc;
+  const slice = from !== undefined && to !== undefined ? doc.slice(from, to).content : doc.content;
+  slice.forEach((n: any) => {
+    const t = n.type.name;
+    if (t === "heading") lines.push("# " + nodeText(n));
+    else if (t === "taskList") n.forEach((i: any) => lines.push(`- [${i.attrs.checked ? "x" : " "}] ${nodeText(i)}`));
+    else if (t === "bulletList") n.forEach((i: any) => lines.push("- " + nodeText(i)));
+    else if (t === "orderedList") { let k = 1; n.forEach((i: any) => lines.push(`${k++}. ${nodeText(i)}`)); }
+    else if (t === "listItem" || t === "taskItem") lines.push("- " + nodeText(n));
+    else lines.push(nodeText(n));
+  });
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const inline = (s: string) =>
+  esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
+
+/** Convert the model's Markdown answer to HTML TipTap understands. */
+export function mdToHtml(md: string): string {
+  const out: string[] = [];
+  let list: "task" | "ul" | "ol" | null = null;
+  const close = () => {
+    if (list === "task") out.push("</ul>");
+    if (list === "ul") out.push("</ul>");
+    if (list === "ol") out.push("</ol>");
+    list = null;
+  };
+  const open = (k: "task" | "ul" | "ol") => {
+    if (list === k) return;
+    close();
+    out.push(k === "task" ? '<ul data-type="taskList">' : k === "ul" ? "<ul>" : "<ol>");
+    list = k;
+  };
+  for (const raw of md.replace(/^```\w*\n?|```$/g, "").split("\n")) {
+    const l = raw.trimEnd();
+    let m;
+    if ((m = l.match(/^\s*[-*•]\s*\[( |x|X)\]\s*(.*)$/))) {
+      open("task");
+      out.push(`<li data-type="taskItem" data-checked="${m[1] !== " "}"><p>${inline(m[2])}</p></li>`);
+    } else if ((m = l.match(/^\s*[-*•]\s+(.*)$/))) {
+      open("ul");
+      out.push(`<li><p>${inline(m[1])}</p></li>`);
+    } else if ((m = l.match(/^\s*\d+[.)]\s+(.*)$/))) {
+      open("ol");
+      out.push(`<li><p>${inline(m[1])}</p></li>`);
+    } else if ((m = l.match(/^#{1,6}\s+(.*)$/))) {
+      close();
+      out.push(`<h2>${inline(m[1])}</h2>`);
+    } else if (l.trim() === "") {
+      close();
+    } else {
+      close();
+      out.push(`<p>${inline(l)}</p>`);
+    }
+  }
+  close();
+  return out.join("");
+}
+
+/* ---------- UI ---------- */
+
+type Result = { action: Action; text: string; range: { from: number; to: number } | null };
+
+export function AiButton({ editor }: { editor: Editor | null }) {
+  const [open, setOpen] = useState(false);
+  const [status, setStatus] = useState<AiStatus | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [res, setRes] = useState<Result | null>(null);
+  const [q, setQ] = useState("");
+  const [copied, setCopied] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    ai.status().then((s) => { setStatus(s); if (s.ok) ai.warmup(); });
+    const down = (e: MouseEvent) => { if (!busy && ref.current && !ref.current.contains(e.target as Node)) reset(); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") reset(); };
+    window.addEventListener("mousedown", down);
+    window.addEventListener("keydown", key);
+    return () => { window.removeEventListener("mousedown", down); window.removeEventListener("keydown", key); };
+  }, [open, busy]);
+
+  if (!editor) return null;
+
+  function reset() { setOpen(false); setRes(null); setErr(null); setQ(""); setCopied(false); }
+
+  async function run(a: Action, question?: string) {
+    if (!editor) return;
+    const { from, to, empty } = editor.state.selection;
+    const range = empty || a.mode === "title" ? null : { from, to };
+    const text = range ? toMarkdown(editor, from, to) : toMarkdown(editor);
+    if (!text.trim()) { setErr("La note est vide."); return; }
+    setErr(null); setRes(null); setBusy(a.id);
+    try {
+      const system = BASE + (a.mode === "ask"
+        ? "Réponds à la question de l'utilisateur en t'appuyant uniquement sur la note fournie. Sois bref et concret."
+        : a.prompt);
+      const input = a.mode === "ask" ? `Note :\n${text}\n\nQuestion : ${question}` : text;
+      const out = await ai.run(system, input);
+      if (!out) throw "Réponse vide.";
+      setRes({ action: a, text: a.mode === "title" ? out.split("\n")[0].replace(/^#+\s*|["«»]/g, "").trim() : out, range });
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function apply(how: "replace" | "below") {
+    if (!editor || !res) return;
+    const html = res.action.mode === "title" ? `<h2>${inline(res.text)}</h2>` : mdToHtml(res.text);
+    const ch = editor.chain().focus();
+    if (res.action.mode === "title") ch.insertContentAt(0, html).run();
+    else if (how === "below") ch.insertContentAt(res.range ? res.range.to : editor.state.doc.content.size, html).run();
+    else if (res.range) ch.insertContentAt(res.range, html).run();
+    else ch.setContent(html, true).run();
+    reset();
+  }
+
+  const ask: Action = { id: "ask", label: "Question", icon: <MessageCircleQuestion size={14} />, prompt: "", mode: "ask" };
+  const sel = !editor.state.selection.empty;
+
+  return (
+    <div className="ai-wrap" ref={ref}>
+      <button className={`ib ai-btn ${open ? "on" : ""}`} title="Assistant IA" onMouseDown={(e) => e.preventDefault()}
+        onClick={() => (open ? reset() : setOpen(true))}>
+        <Sparkles size={14} />
+      </button>
+      {open && (
+        <div className="ai-pop" onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }}>
+          {status && !status.ok ? (
+            <div className="ai-off">
+              <b>Ollama n'est pas détecté</b>
+              <span>L'assistant utilise une IA locale et gratuite. Installe Ollama, puis un modèle, par exemple :</span>
+              <code>ollama pull qwen3:4b-instruct</code>
+              <button className="ai-link" onClick={() => openUrl("https://ollama.com/download")}>Télécharger Ollama</button>
+            </div>
+          ) : res ? (
+            <div className="ai-res">
+              <div className="ai-head">{res.action.icon}{res.action.label}</div>
+              <div className="ai-preview">{res.text}</div>
+              <div className="ai-acts">
+                {res.action.mode === "title" ? (
+                  <button className="ai-primary" onClick={() => apply("replace")}><Check size={13} /> Ajouter en titre</button>
+                ) : res.action.mode === "ask" ? (
+                  <button className="ai-primary" onClick={() => apply("below")}><CornerDownLeft size={13} /> Insérer dans la note</button>
+                ) : (
+                  <>
+                    <button className="ai-primary" onClick={() => apply("replace")}><Check size={13} /> Remplacer</button>
+                    <button onClick={() => apply("below")}><CornerDownLeft size={13} /> Insérer dessous</button>
+                  </>
+                )}
+                <button title="Copier" onClick={() => { navigator.clipboard.writeText(res.text); setCopied(true); }}>
+                  {copied ? <Check size={13} /> : <Copy size={13} />}
+                </button>
+                <button title="Annuler" onClick={() => setRes(null)}><X size={13} /></button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="ai-scope">
+                <Sparkles size={12} /> {sel ? "Sur la sélection" : "Sur toute la note"}
+                {status?.model && <span className="ai-model">{status.model}</span>}
+              </div>
+              <div className="ai-list">
+                {ACTIONS.map((a) => (
+                  <button key={a.id} disabled={!!busy || !status} onClick={() => run(a)} className={busy === a.id ? "busy" : ""}>
+                    {busy === a.id ? <Loader2 size={14} className="spin" /> : a.icon}
+                    {a.label}
+                  </button>
+                ))}
+              </div>
+              <form className="ai-ask" onSubmit={(e) => { e.preventDefault(); if (q.trim()) run(ask, q.trim()); }}>
+                <input placeholder="Poser une question sur la note…" value={q} onChange={(e) => setQ(e.target.value)} disabled={!!busy || !status} />
+                <button type="submit" disabled={!q.trim() || !!busy}>{busy === "ask" ? <Loader2 size={13} className="spin" /> : <ArrowUp size={13} />}</button>
+              </form>
+              {busy && <div className="ai-wait">Plumo réfléchit…</div>}
+              {err && <div className="ai-err">{err}</div>}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
