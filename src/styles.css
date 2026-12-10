@@ -706,3 +706,6 @@ section + section .grp-label { margin-top: 10px; }
 /* note étroite : la barre d'outils se rétrécit plutôt que de couper le rappel */
 .tools > :first-child { min-width: 0; overflow: hidden; }
 .tools-right { flex: none; }
+/* aimant coupé : icône barrée */
+.mag-off { position: relative; display: inline-grid; place-items: center; opacity: .55; }
+.mag-off::after { content: ""; position: absolute; left: -2px; right: -2px; top: 50%; height: 1.6px; background: currentColor; transform: rotate(-45deg); border-radius: 1px; }

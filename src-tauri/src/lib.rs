@@ -145,6 +145,8 @@ pub struct Note {
     pub reminder: Option<i64>,
     /// Le rappel est passé et la notification a été envoyée : la note est « en retard ».
     pub reminded: bool,
+    /// Aimant coupé pour cette note : elle ne s'accroche plus et rien ne s'accroche à elle.
+    pub nomagnet: bool,
     pub created: i64,
     pub updated: i64,
 }
@@ -172,6 +174,7 @@ impl Default for Note {
             tags: vec![],
             reminder: None,
             reminded: false,
+            nomagnet: false,
             created: t,
             updated: t,
         }
@@ -347,6 +350,7 @@ fn open_note_window(app: &AppHandle, n: &Note) {
         y = 160.0;
     }
     let h = if n.collapsed { 46.0 } else { n.h };
+    app.state::<MotionState>().0.lock().unwrap().opened.insert(label.clone(), std::time::Instant::now());
     match WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
         .title("Plume")
         .decorations(false)
@@ -625,6 +629,8 @@ struct Motion {
     last: HashMap<String, (i32, i32)>,
     expected: HashMap<String, (i32, i32)>,
     user_moved: HashSet<String>,
+    /// fenêtres qui viennent de s'ouvrir : leurs premiers Moved ne sont pas des glissers
+    opened: HashMap<String, std::time::Instant>,
 }
 #[derive(Default)]
 struct MotionState(Mutex<Motion>);
@@ -659,21 +665,37 @@ fn on_moved(app: &AppHandle, label: &str, x: i32, y: i32) {
     let delta = {
         let st = app.state::<MotionState>();
         let mut m = st.0.lock().unwrap();
-        if m.expected.get(label) == Some(&(x, y)) {
+        let fresh = m.opened.get(label).is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1500));
+        if fresh || m.expected.get(label) == Some(&(x, y)) {
             m.expected.remove(label);
             m.last.insert(label.into(), (x, y));
             return;
         }
-        let prev = m.last.insert(label.into(), (x, y));
-        m.user_moved.insert(label.into());
-        match prev {
-            Some((px, py)) => (x - px, y - py),
-            None => return,
+        // Réduite par Windows (-32000) ou restaurée depuis là : ce n'est pas un glisser.
+        if x <= -30000 || y <= -30000 {
+            return;
         }
+        if m.last.get(label).is_some_and(|p| p.0 <= -30000 || p.1 <= -30000) {
+            m.last.insert(label.into(), (x, y));
+            return;
+        }
+        let prev = m.last.insert(label.into(), (x, y));
+        // L'ouverture d'une note (création/affichage de la fenêtre) émet aussi un Moved :
+        // ce n'est pas un glisser de l'utilisateur, donc ni aimantation ni groupe entraîné.
+        let d = match prev {
+            Some((px, py)) => (x - px, y - py),
+            // premier mouvement connu (hors ouverture) : c'est un glisser, mais on ignore le décalage
+            None => {
+                m.user_moved.insert(label.into());
+                return;
+            }
+        };
+        if d == (0, 0) {
+            return;
+        }
+        m.user_moved.insert(label.into());
+        d
     };
-    if delta == (0, 0) {
-        return;
-    }
     for l in group_members(app, id) {
         let known = app.state::<MotionState>().0.lock().unwrap().last.get(&l).copied();
         let cur = match known.or_else(|| app.get_webview_window(&l).and_then(|w| w.outer_position().ok()).map(|p| (p.x, p.y))) {
@@ -718,6 +740,14 @@ async fn snap_note(app: AppHandle, id: String) {
     if !app.state::<MotionState>().0.lock().unwrap().user_moved.remove(&label) {
         return;
     }
+    let off: HashSet<String> = {
+        let st = app.state::<Store>();
+        let db = st.db.lock().unwrap();
+        db.notes.iter().filter(|n| n.nomagnet).map(|n| format!("note-{}", n.id)).collect()
+    };
+    if off.contains(&label) {
+        return;
+    }
     let Some(w) = app.get_webview_window(&label) else { return };
     let (Ok(p), Ok(s)) = (w.outer_position(), w.outer_size()) else { return };
     let sf = w.scale_factor().unwrap_or(1.0);
@@ -726,7 +756,7 @@ async fn snap_note(app: AppHandle, id: String) {
     let mine = group_members(&app, &id);
     let mut best: Option<(i32, i32, i32, String, (i32, i32, i32, i32))> = None;
     for (l, ow) in app.webview_windows() {
-        if !l.starts_with("note-") || l == label || mine.contains(&l) || !ow.is_visible().unwrap_or(false) {
+        if !l.starts_with("note-") || l == label || mine.contains(&l) || off.contains(&l) || !ow.is_visible().unwrap_or(false) {
             continue;
         }
         let (Ok(op), Ok(os)) = (ow.outer_position(), ow.outer_size()) else { continue };

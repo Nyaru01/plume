@@ -8,7 +8,7 @@ import {
 import { getVersion } from "@tauri-apps/api/app";
 import { RefreshCw, LayoutGrid, Square, Copy, Pencil } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { api, COLORS, Note, Settings, norm, ago, fmtDate, updates, projects as projApi, Project, PROJECT_COLORS, ai, AiStatus, backups, BackupInfo, setPlumo, sync, SyncInfo, isLate, lateBy } from "./api";
+import { api, COLORS, Note, Settings, norm, ago, fmtDate, updates, projects as projApi, Project, PROJECT_COLORS, ai, AiStatus, backups, BackupInfo, setPlumo, sync, SyncInfo, isLate, lateBy, taskCounts } from "./api";
 import { emit } from "@tauri-apps/api/event";
 import { FolderKanban, Monitor } from "lucide-react";
 import { PlumoIcon, AiSetup } from "./Ai";
@@ -19,8 +19,8 @@ import { Download, Upload, Save, Cloud, CloudOff } from "lucide-react";
 import Mascot, { Mood, AvatarArt, KINDS, HUES, Kind } from "./Mascot";
 import Tour from "./Tour";
 
-const openTasks = (n: Note) => (n.content.match(/data-checked="false"/g) ?? []).length;
-const doneTasks = (n: Note) => (n.content.match(/data-checked="true"/g) ?? []).length;
+const openTasks = (n: Note) => taskCounts(n.content).open;
+const doneTasks = (n: Note) => taskCounts(n.content).done;
 function greeting() {
   const h = new Date().getHours();
   return h < 5 ? "Bonne nuit" : h < 12 ? "Bonjour" : h < 18 ? "Bon après-midi" : "Bonsoir";

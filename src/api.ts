@@ -4,7 +4,7 @@ export type Note = {
   id: string; content: string; text: string; color: string;
   x: number; y: number; w: number; h: number;
   pinned: boolean; collapsed: boolean; ghost: boolean; group: string | null; project: string | null; open: boolean; archived: boolean; trashed: boolean;
-  tags: string[]; reminder: number | null; reminded?: boolean; created: number; updated: number;
+  tags: string[]; reminder: number | null; reminded?: boolean; nomagnet?: boolean; created: number; updated: number;
 };
 export type Settings = { initialized: boolean; theme: "system" | "light" | "dark"; defaultColor: string; fontSize: number; aiUrl?: string; aiModel?: string; showPlumo?: boolean; magnets?: boolean; tourDone?: boolean; plumoX?: number; plumoY?: number; syncDir?: string; avatar?: string; avatarColor?: string; avatarName?: string };
 
@@ -133,6 +133,19 @@ export const snoozeTimes = () => {
 
 export type OpenTask = { noteId: string; note: string; text: string; late: boolean };
 /** Les cases non cochées de toutes les notes actives, celles des notes en retard d'abord. */
+/** Cases cochées / non cochées d'une note, sans compter les cases vides (sans texte). */
+export function taskCounts(content: string): { open: number; done: number } {
+  const r = { open: 0, done: 0 };
+  if (!content.includes("data-checked")) return r;
+  new DOMParser().parseFromString(content, "text/html").querySelectorAll("li[data-checked]").forEach((li) => {
+    const c = li.cloneNode(true) as HTMLElement;
+    c.querySelectorAll("ul, ol").forEach((x) => x.remove());
+    if (!c.textContent?.trim()) return;
+    if (li.getAttribute("data-checked") === "true") r.done++; else r.open++;
+  });
+  return r;
+}
+
 export function openTasks(notes: Note[]): OpenTask[] {
   const out: OpenTask[] = [];
   const dp = new DOMParser();

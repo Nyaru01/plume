@@ -9,14 +9,8 @@ import { api, setPlumo, Note, isLate, lateBy, openTasks } from "./api";
 // Compact window = Plumo alone; open window = Plumo + its menu.
 const CW = 92, CH = 100, OW = 250, OH = 440;
 
-function countTodo(notes: Note[]) {
-  let todo = 0;
-  for (const n of notes) {
-    if (n.archived || n.trashed) continue;
-    todo += (n.content.match(/data-checked="false"/g) || []).length;
-  }
-  return todo;
-}
+// même règle que la liste : une case vide (sans texte) ne compte pas comme une tâche
+const countTodo = (notes: Note[]) => openTasks(notes).length;
 
 /** Plumo living on the desktop next to the notes. Drag to move, click for the menu. */
 export default function PlumoDesk() {

@@ -29,7 +29,7 @@ const HL = [
 
 function taskStats(doc: PMNode) {
   let done = 0, total = 0;
-  doc.descendants((n) => { if (n.type.name === "taskItem") { total++; if (n.attrs.checked) done++; } });
+  doc.descendants((n) => { if (n.type.name === "taskItem" && n.firstChild?.textContent.trim()) { total++; if (n.attrs.checked) done++; } });
   return { done, total };
 }
 import { AiButton } from "./Ai";
@@ -173,7 +173,10 @@ export default function NoteView({ id }: { id: string }) {
   useEffect(() => {
     const geo = async () => {
       const sf = await win.scaleFactor();
+      // fenêtre réduite par Windows (« afficher le bureau ») : elle est à -32000, on ne sauvegarde pas ça
+      if (await win.isMinimized()) return;
       const p = (await win.outerPosition()).toLogical(sf);
+      if (p.x <= -30000 || p.y <= -30000) return;
       const s = (await win.innerSize()).toLogical(sf);
       const g: Partial<Note> = { x: Math.round(p.x), y: Math.round(p.y), w: Math.round(s.width) };
       if (noteRef.current?.collapsed && s.height > BAR + 40) {
@@ -200,6 +203,13 @@ export default function NoteView({ id }: { id: string }) {
     patch({ collapsed: c });
     if (n.group) await invoke("shift_below", { id, dy: c ? BAR - n.h : n.h - BAR });
     await win.setSize(new LogicalSize(n.w, c ? BAR : n.h));
+  };
+  // un clic : la note se détache de son groupe et ne s'aimante plus ; re-clic : aimant réactivé
+  const toggleMagnet = () => {
+    if (!note) return;
+    const off = !note.nomagnet;
+    if (off && note.group) invoke("unlink_note", { id });
+    patch({ nomagnet: off });
   };
   const togglePin = async () => {
     const v = !noteRef.current!.pinned;
@@ -261,6 +271,11 @@ export default function NoteView({ id }: { id: string }) {
           <IconBtn title="Nouvelle note (Ctrl+N)" onClick={() => api.create()}><Plus size={15} /></IconBtn>
           <IconBtn title={note.pinned ? "Ne plus garder au premier plan" : "Toujours au premier plan"} onClick={togglePin} active={note.pinned}>
             {note.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+          </IconBtn>
+          <IconBtn
+            title={note.nomagnet ? "Aimant coupé : cliquer pour le réactiver" : note.group ? "Détacher et couper l'aimant" : "Couper l'aimant de cette note"}
+            onClick={toggleMagnet} active={!!note.nomagnet}>
+            {note.nomagnet ? <span className="mag-off"><Magnet size={14} /></span> : <Magnet size={14} />}
           </IconBtn>
           <IconBtn title="Replier / déplier" onClick={toggleCollapse}><ChevronsUpDown size={14} /></IconBtn>
           <IconBtn title="Options" onClick={() => setMenu((m) => !m)} active={menu}><MoreHorizontal size={15} /></IconBtn>
