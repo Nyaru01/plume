@@ -561,10 +561,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let hide_i = MenuItem::with_id(app, "hide", "Masquer les notes", true, None::<&str>)?;
     let on = app.autolaunch().is_enabled().unwrap_or(false);
     let auto_i = CheckMenuItem::with_id(app, "auto", "Lancer au démarrage", true, on, None::<&str>)?;
+    let upd_i = MenuItem::with_id(app, "update", "Rechercher des mises à jour", true, None::<&str>)?;
     let quit_i = MenuItem::with_id(app, "quit", "Quitter", true, None::<&str>)?;
     let s1 = PredefinedMenuItem::separator(app)?;
     let s2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&new_i, &hub_i, &s1, &show_i, &hide_i, &s2, &auto_i, &quit_i])?;
+    let menu = Menu::with_items(app, &[&new_i, &hub_i, &s1, &show_i, &hide_i, &s2, &auto_i, &upd_i, &quit_i])?;
     let auto_c = auto_i.clone();
     TrayIconBuilder::with_id("main")
         .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
@@ -583,6 +584,20 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 let on = !al.is_enabled().unwrap_or(false);
                 let _ = if on { al.enable() } else { al.disable() };
                 let _ = auto_c.set_checked(on);
+            }
+            "update" => {
+                let h = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    match check_updates(&h).await {
+                        Ok(Some(_)) => {}
+                        Ok(None) => {
+                            let _ = h.notification().builder().title("Plume est à jour").body(format!("Version {}", h.package_info().version)).show();
+                        }
+                        Err(_) => {
+                            let _ = h.notification().builder().title("Mise à jour").body("Impossible de joindre GitHub.").show();
+                        }
+                    }
+                });
             }
             "quit" => app.exit(0),
             _ => {}
