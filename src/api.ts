@@ -86,6 +86,7 @@ export const ai = {
   status: () => invoke<AiStatus>("ai_status"),
   warmup: () => invoke<void>("ai_warmup").catch(() => {}),
   pull: (model: string) => invoke<void>("ai_pull", { model }),
+  install: () => invoke<void>("ai_install"),
   run: (req: string, guide: string, task: string, text: string) => invoke<string>("ai_run", { req, guide, task, text }),
 };
 

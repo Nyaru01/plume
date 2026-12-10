@@ -1174,6 +1174,87 @@ async fn ndjson(mut r: reqwest::Response, mut f: impl FnMut(Value) -> Result<(),
     Ok(())
 }
 
+
+/// Installe Ollama sans passer par le site : téléchargement de l'installateur officiel,
+/// installation silencieuse (Inno Setup, sans droits admin), puis démarrage du service.
+/// Progression émise sur "ai-install" : {phase: "download"|"install"|"start", completed, total}.
+#[tauri::command]
+async fn ai_install(app: AppHandle) -> Result<(), String> {
+    let st = app.state::<Store>();
+    let (url, _) = ai_base(&st);
+    if ai_list(&url).await.is_ok() {
+        return Ok(());
+    }
+    let emit = |phase: &str, completed: u64, total: u64| {
+        let _ = app.emit("ai-install", serde_json::json!({ "phase": phase, "completed": completed, "total": total }));
+    };
+    let net = "Téléchargement impossible. Vérifie ta connexion internet et réessaie.".to_string();
+    let mut r = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())?
+        .get("https://ollama.com/download/OllamaSetup.exe")
+        .send()
+        .await
+        .map_err(|_| net.clone())?;
+    if !r.status().is_success() {
+        return Err(net);
+    }
+    let total = r.content_length().unwrap_or(0);
+    let path = std::env::temp_dir().join("PlumeOllamaSetup.exe");
+    let mut file = fs::File::create(&path).map_err(|e| e.to_string())?;
+    let (mut done, mut last) = (0u64, 0u64);
+    emit("download", 0, total);
+    while let Some(chunk) = r.chunk().await.map_err(|_| net.clone())? {
+        std::io::Write::write_all(&mut file, &chunk).map_err(|e| e.to_string())?;
+        done += chunk.len() as u64;
+        if done - last > 2_000_000 {
+            last = done;
+            emit("download", done, total);
+        }
+    }
+    drop(file);
+    emit("install", 0, 0);
+    let p = path.clone();
+    let ok = tauri::async_runtime::spawn_blocking(move || {
+        let mut c = std::process::Command::new(&p);
+        c.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        c.status().map(|s| s.success()).unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false);
+    let _ = fs::remove_file(&path);
+    if !ok {
+        return Err("L'installation d'Ollama n'a pas abouti. Réessaie, ou installe-le depuis ollama.com.".into());
+    }
+    emit("start", 0, 0);
+    // L'installateur lance normalement Ollama tout seul ; sinon on démarre le serveur nous-mêmes.
+    for i in 0..60 {
+        if ai_list(&url).await.is_ok() {
+            return Ok(());
+        }
+        if i == 8 {
+            let exe = std::env::var("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Programs").join("Ollama").join("ollama.exe"));
+            if let Ok(exe) = exe {
+                let mut c = std::process::Command::new(exe);
+                c.arg("serve");
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    c.creation_flags(0x0800_0000);
+                }
+                let _ = c.spawn();
+            }
+        }
+        let _ = tauri::async_runtime::spawn_blocking(|| std::thread::sleep(Duration::from_secs(1))).await;
+    }
+    Err("Ollama est installé mais ne démarre pas. Redémarre le PC puis réessaie.".into())
+}
 /// Télécharge un modèle via Ollama en émettant la progression ("ai-pull" : {status, completed, total}).
 #[tauri::command]
 async fn ai_pull(app: AppHandle, model: String) -> Result<(), String> {
@@ -1352,6 +1433,8 @@ fn reminder_loop(app: AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[allow(deprecated)] // même fournisseur TLS que le module de mise à jour
+    let _ = rustls::crypto::ring::default_provider().install_default();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_hub(app)))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
@@ -1436,7 +1519,7 @@ pub fn run() {
             get_autostart, set_autostart, fx_enabled, data_dir, check_update, pending_update, install_update,
             reopen_last, duplicate_note, arrange_notes, snap_note, unlink_note,
             get_projects, save_project, delete_project, focus_project,
-            ai_status, ai_warmup, ai_run, ai_pull,
+            ai_status, ai_warmup, ai_run, ai_pull, ai_install,
             list_backups, export_notes, import_notes, restore_backup, backup_now, set_plumo, unlink_group
         ])
         .build(tauri::generate_context!())

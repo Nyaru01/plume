@@ -261,13 +261,13 @@ export function AiSetup({ status, onChange, compact }: { status: AiStatus | null
     return () => clearInterval(t);
   }, [status?.ok]);
 
-  async function install(model: string) {
+  async function install(model: string, step = "") {
     setErr(null); setPull({ pct: 0, label: "Connexion…" });
     const un = await listen<{ status: string; completed?: number; total?: number }>("ai-pull", (e) => {
       const { status: s, completed, total } = e.payload;
       if (s.startsWith("pulling") && total && total < 1e8) return; // petits fichiers annexes : on garde la barre du gros fichier
       const pct = total ? Math.round(((completed || 0) / total) * 100) : 0;
-      const label = s.startsWith("pulling") && total ? `Téléchargement… ${pct} % (${(total / 1e9).toFixed(1)} Go)`
+      const label = s.startsWith("pulling") && total ? `${step}Téléchargement du modèle… ${pct} % (${(total / 1e9).toFixed(1)} Go)`
         : s === "success" ? "Terminé" : s.startsWith("verifying") ? "Vérification…" : "Préparation…";
       setPull({ pct, label });
     });
@@ -279,6 +279,28 @@ export function AiSetup({ status, onChange, compact }: { status: AiStatus | null
     } finally {
       un(); setPull(null);
     }
+  }
+
+  /** Tout en un : installe Ollama en arrière-plan, puis le modèle conseillé. */
+  async function setupAll() {
+    setErr(null); setPull({ pct: 0, label: "Connexion…" });
+    const un = await listen<{ phase: string; completed: number; total: number }>("ai-install", (e) => {
+      const { phase, completed, total } = e.payload;
+      if (phase === "download") {
+        const pct = total ? Math.round((completed / total) * 100) : 0;
+        setPull({ pct, label: `Étape 1/2 · Téléchargement d'Ollama… ${pct} %${total ? ` (${(total / 1e9).toFixed(1)} Go)` : ""}` });
+      } else setPull({ pct: 100, label: phase === "install" ? "Étape 1/2 · Installation d'Ollama…" : "Étape 1/2 · Démarrage d'Ollama…" });
+    });
+    try {
+      await ai.install();
+    } catch (e) {
+      setErr(String(e)); setPull(null); return;
+    } finally {
+      un();
+    }
+    const s = await ai.status();
+    if (s.ok && s.models.length === 0) await install(s.recModel, "Étape 2/2 · ");
+    else { setPull(null); onChange(s); }
   }
 
   if (!status) return null;
@@ -301,11 +323,19 @@ export function AiSetup({ status, onChange, compact }: { status: AiStatus | null
         <>
           <b>L'IA locale n'est pas installée</b>
           <span>Plumo utilise Ollama, une IA qui tourne sur ton PC : gratuite, et tes notes ne sortent jamais de l'ordinateur.</span>
-          <ol>
-            <li>Installe Ollama (gratuit, 2 minutes).</li>
-            <li>Reviens ici : Plumo le détecte tout seul et te propose le modèle.</li>
-          </ol>
-          <button className="ai-link" onClick={() => openUrl("https://ollama.com/download")}>Télécharger Ollama</button>
+          {pull ? (
+            <div className="ai-pull">
+              <div className="ai-bar"><i style={{ width: `${pull.pct}%` }} /></div>
+              <span>{pull.label}</span>
+              <span>Tu peux continuer à écrire, ça se fait en arrière-plan.</span>
+            </div>
+          ) : (
+            <>
+              <span>Un clic : Plume installe Ollama puis le modèle {status.recLabel}, tout seul, en arrière-plan (environ {Math.round(2 + status.recSizeGb)} Go à télécharger, une seule fois).</span>
+              <button className="ai-link" onClick={setupAll}>{err ? "Réessayer" : "Installer l'IA"}</button>
+              {err && <button className="ai-alt" onClick={() => openUrl("https://ollama.com/download")}>Installer à la main depuis ollama.com</button>}
+            </>
+          )}
           <span className="ai-note">En attendant, le correcteur de Windows souligne les fautes en rouge : clic droit sur un mot pour le corriger.</span>
         </>
       ) : offerPremium ? (
