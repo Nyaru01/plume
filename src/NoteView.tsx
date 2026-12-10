@@ -34,22 +34,8 @@ function taskStats(doc: PMNode) {
 import { AiButton } from "./Ai";
 import { api, COLORS, Note, tagsOf, fmtDate, ago, groupColor, projects as projApi, Project } from "./api";
 
-function Confetti() {
-  const colors = ["#7c6cf6", "#f472b6", "#34d399", "#60a5fa", "#fbbf24", "#fb923c"];
-  return (
-    <div className="confetti" aria-hidden>
-      {Array.from({ length: 26 }, (_, i) => (
-        <i key={i} style={{
-          left: `${50 + (Math.random() - 0.5) * 30}%`, background: colors[i % colors.length],
-          "--dx": `${(Math.random() - 0.5) * 260}px`, "--dy": `${-60 - Math.random() * 140}px`,
-          "--r": `${Math.random() * 720 - 360}deg`, animationDelay: `${Math.random() * 80}ms`,
-        } as React.CSSProperties} />
-      ))}
-    </div>
-  );
-}
-
 const BAR = 46;
+
 
 export default function NoteView({ id }: { id: string }) {
   const win = getCurrentWindow();
@@ -232,7 +218,7 @@ export default function NoteView({ id }: { id: string }) {
   return (
     <div className={`note ${note.collapsed ? "collapsed" : ""} ${menu ? "menu-open" : ""} ${note.ghost ? "ghost" : ""} ${note.group ? "grouped" : ""} ${pulse ? "snap-pulse" : ""} ${closing ? "closing" : ""}`}
       data-color={note.color} style={note.group ? ({ "--g": groupColor(note.group) } as React.CSSProperties) : undefined}>
-      {burst > 0 && <Confetti key={burst} />}
+      {burst > 0 && <div key={burst} className="done-sweep" aria-hidden />}
       <header className="bar" onMouseDown={onBarDown}>
         <div className="bar-left">
           {note.pinned ? <Pin size={13} className="pin-ind" /> : <span className="dot" style={project ? { background: project.color, opacity: 1 } : undefined} title={project?.name} />}
@@ -241,7 +227,7 @@ export default function NoteView({ id }: { id: string }) {
               <Magnet size={12} className="ico-on" /><Unlink size={12} className="ico-off" />
             </button>
           )}
-          {stats.total > 0 && <Progress {...stats} />}
+          {stats.total > 0 && <Progress {...stats} burst={burst} />}
           <span className="bar-date">{ago(note.updated)}</span>
           {note.collapsed && <span className="bar-title">{note.text.split("\n").find((l) => l.trim()) || "Note"}</span>}
         </div>
@@ -315,13 +301,14 @@ function Toolbar({ editor }: { editor: Editor | null }) {
   );
 }
 
-function Progress({ done, total }: { done: number; total: number }) {
+function Progress({ done, total, burst }: { done: number; total: number; burst: number }) {
   const r = 6, c = 2 * Math.PI * r, all = done === total;
   return (
-    <span className={`prog ${all ? "all" : ""}`} title={`${done} sur ${total} terminées`}>
+    <span key={all ? burst : 0} className={`prog ${all ? "all" : ""} ${all && burst ? "pop" : ""}`} title={`${done} sur ${total} terminées`}>
       <svg width="16" height="16" viewBox="0 0 16 16">
         <circle cx="8" cy="8" r={r} className="prog-bg" />
         <circle cx="8" cy="8" r={r} className="prog-fg" strokeDasharray={c} strokeDashoffset={c * (1 - done / total)} />
+        {all && <path d="M5.4 8.2l1.8 1.8 3.4-3.6" className="prog-check" />}
       </svg>
       {done}/{total}
     </span>

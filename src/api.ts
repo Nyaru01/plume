@@ -85,5 +85,6 @@ export type AiStatus = { ok: boolean; models: string[]; model: string; error: st
 export const ai = {
   status: () => invoke<AiStatus>("ai_status"),
   warmup: () => invoke<void>("ai_warmup").catch(() => {}),
-  run: (system: string, text: string) => invoke<string>("ai_run", { system, text }),
+  pull: (model: string) => invoke<void>("ai_pull", { model }),
+  run: (guide: string, task: string, text: string) => invoke<string>("ai_run", { guide, task, text }),
 };

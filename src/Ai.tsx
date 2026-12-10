@@ -1,17 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Editor } from "@tiptap/react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { listen } from "@tauri-apps/api/event";
 import {
   SpellCheck, PenLine, Scissors, Briefcase, ListChecks, ListTodo, AlignLeft, Languages, Type,
   MessageCircleQuestion, Check, Copy, CornerDownLeft, X, Loader2, ArrowUp,
 } from "lucide-react";
 import { ai, AiStatus } from "./api";
 
-const BASE =
-  "Tu es l'assistant d'écriture de l'app de notes Plume. Le texte utilise un Markdown simple : " +
-  "'# ' pour un titre, '- ' pour une puce, '- [ ] ' pour une case à cocher, '- [x] ' pour une case cochée, **gras**. " +
-  "Réponds uniquement avec le résultat, sans phrase d'introduction, sans commentaire, sans bloc de code. " +
-  "Garde la langue du texte d'origine, sauf demande de traduction. ";
+import GUIDE from "./plumo-guide.md?raw";
 
 type Action = { id: string; label: string; icon: React.ReactNode; prompt: string; mode?: "title" | "ask" };
 
@@ -29,7 +26,7 @@ const ACTIONS: Action[] = [
   { id: "tasks", label: "Extraire les tâches", icon: <ListTodo size={14} />,
     prompt: "Extrais uniquement les actions à faire (qui fait quoi, quand si précisé), une par ligne, chacune commençant par '- [ ] '. S'il n'y en a aucune, réponds 'Aucune tâche.'" },
   { id: "sum", label: "Résumer", icon: <AlignLeft size={14} />,
-    prompt: "Résume le texte en 3 à 5 puces '- ' courtes. N'oublie aucune date, échéance, personne ou chiffre important." },
+    prompt: "Résume le texte en 3 à 5 puces simples commençant par '- ' (jamais de cases à cocher). N'oublie aucune date, échéance, personne ou chiffre important." },
   { id: "en", label: "Traduire en anglais", icon: <Languages size={14} />,
     prompt: "Traduis le texte en anglais naturel, en gardant la structure." },
   { id: "fr", label: "Traduire en français", icon: <Languages size={14} />,
@@ -143,11 +140,11 @@ export function AiButton({ editor }: { editor: Editor | null }) {
     if (!text.trim()) { setErr("La note est vide."); return; }
     setErr(null); setRes(null); setBusy(a.id);
     try {
-      const system = BASE + (a.mode === "ask"
+      const task = (a.mode === "ask"
         ? "Réponds à la question de l'utilisateur en t'appuyant uniquement sur la note fournie. Sois bref et concret."
         : a.prompt);
       const input = a.mode === "ask" ? `Note :\n${text}\n\nQuestion : ${question}` : text;
-      const out = await ai.run(system, input);
+      const out = await ai.run(GUIDE, task, input);
       if (!out) throw "Réponse vide.";
       setRes({ action: a, text: a.mode === "title" ? out.split("\n")[0].replace(/^#+\s*|["«»]/g, "").trim() : out, range });
     } catch (e) {
@@ -179,13 +176,8 @@ export function AiButton({ editor }: { editor: Editor | null }) {
       </button>
       {open && (
         <div className="ai-pop" onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }}>
-          {status && !status.ok ? (
-            <div className="ai-off">
-              <b>Ollama n'est pas détecté</b>
-              <span>L'assistant utilise une IA locale et gratuite. Installe Ollama, puis un modèle, par exemple :</span>
-              <code>ollama pull qwen3:4b-instruct</code>
-              <button className="ai-link" onClick={() => openUrl("https://ollama.com/download")}>Télécharger Ollama</button>
-            </div>
+          {status && (!status.ok || status.models.length === 0) ? (
+            <AiSetup status={status} onChange={setStatus} compact />
           ) : res ? (
             <div className="ai-res">
               <div className="ai-head">{res.action.icon}{res.action.label}</div>
@@ -244,5 +236,79 @@ export function PlumoIcon({ size = 14 }: { size?: number }) {
       <circle cx="9.7" cy="11.8" r="1.1" fill="currentColor" stroke="none" />
       <circle cx="14.3" cy="11.8" r="1.1" fill="currentColor" stroke="none" />
     </svg>
+  );
+}
+
+export const RECOMMENDED = "qwen3:4b-instruct";
+
+/** Shown when the AI can't run: guides the user, installs the model in one click. */
+export function AiSetup({ status, onChange, compact }: { status: AiStatus | null; onChange: (s: AiStatus) => void; compact?: boolean }) {
+  const [pull, setPull] = useState<{ pct: number; label: string } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  // Re-check every few seconds while Ollama is missing, so it lights up as soon as it is installed.
+  useEffect(() => {
+    if (!status || status.ok) return;
+    const t = setInterval(() => ai.status().then((s) => { if (s.ok) onChange(s); }), 4000);
+    return () => clearInterval(t);
+  }, [status?.ok]);
+
+  async function install() {
+    setErr(null); setPull({ pct: 0, label: "Connexion…" });
+    const un = await listen<{ status: string; completed?: number; total?: number }>("ai-pull", (e) => {
+      const { status: s, completed, total } = e.payload;
+      if (s.startsWith("pulling") && total && total < 1e8) return; // petits fichiers annexes : on garde la barre du gros fichier
+      const pct = total ? Math.round(((completed || 0) / total) * 100) : 0;
+      const label = s.startsWith("pulling") && total ? `Téléchargement… ${pct} % (${(total / 1e9).toFixed(1)} Go)`
+        : s === "success" ? "Terminé" : s.startsWith("verifying") ? "Vérification…" : "Préparation…";
+      setPull({ pct, label });
+    });
+    try {
+      await ai.pull(RECOMMENDED);
+      onChange(await ai.status());
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      un(); setPull(null);
+    }
+  }
+
+  if (!status) return null;
+  const noModel = status.ok && status.models.length === 0;
+  const missingQwen = status.ok && !status.models.some((m) => m.startsWith("qwen3"));
+
+  if (status.ok && !noModel && (compact || !missingQwen)) return null;
+
+  return (
+    <div className="ai-off">
+      {!status.ok ? (
+        <>
+          <b>L'IA locale n'est pas installée</b>
+          <span>Plumo utilise Ollama, une IA qui tourne sur ton PC : gratuite, et tes notes ne sortent jamais de l'ordinateur.</span>
+          <ol>
+            <li>Installe Ollama (gratuit, 2 minutes).</li>
+            <li>Reviens ici : Plumo le détecte tout seul et te propose le modèle.</li>
+          </ol>
+          <button className="ai-link" onClick={() => openUrl("https://ollama.com/download")}>Télécharger Ollama</button>
+          <span className="ai-note">En attendant, le correcteur de Windows souligne les fautes en rouge : clic droit sur un mot pour le corriger.</span>
+        </>
+      ) : (
+        <>
+          <b>{noModel ? "Il manque le modèle d'IA" : "Modèle recommandé : Qwen 3"}</b>
+          <span>{noModel
+            ? "Ollama est prêt. Installe Qwen 3, un modèle léger et bon en français (2,3 Go, une seule fois)."
+            : "Qwen 3 (2,3 Go) donne les meilleurs résultats en français avec Plume."}</span>
+          {pull ? (
+            <div className="ai-pull">
+              <div className="ai-bar"><i style={{ width: `${pull.pct}%` }} /></div>
+              <span>{pull.label}</span>
+            </div>
+          ) : (
+            <button className="ai-link" onClick={install}>Installer Qwen 3</button>
+          )}
+        </>
+      )}
+      {err && <div className="ai-err">{err}</div>}
+    </div>
   );
 }

@@ -910,9 +910,47 @@ async fn ai_warmup(app: AppHandle) {
     }
 }
 
+
+/// Télécharge un modèle via Ollama en émettant la progression ("ai-pull" : {status, completed, total}).
 #[tauri::command]
-async fn ai_run(app: AppHandle, system: String, text: String) -> Result<String, String> {
+async fn ai_pull(app: AppHandle, model: String) -> Result<(), String> {
     let st = app.state::<Store>();
+    let (url, _) = ai_base(&st);
+    let mut r = reqwest::Client::new()
+        .post(format!("{url}/api/pull"))
+        .json(&serde_json::json!({ "model": model, "stream": true }))
+        .send()
+        .await
+        .map_err(|_| "Ollama ne répond pas. Est-il lancé ?".to_string())?;
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = r.chunk().await.map_err(|e| e.to_string())? {
+        buf.extend_from_slice(&chunk);
+        while let Some(i) = buf.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = buf.drain(..=i).collect();
+            if let Ok(v) = serde_json::from_slice::<Value>(&line) {
+                if let Some(e) = v["error"].as_str() {
+                    return Err(e.to_string());
+                }
+                let _ = app.emit("ai-pull", serde_json::json!({
+                    "status": v["status"], "completed": v["completed"], "total": v["total"]
+                }));
+            }
+        }
+    }
+    let s = app.state::<Store>();
+    {
+        let mut db = s.db.lock().unwrap();
+        db.settings.ai_model = model;
+        s.persist(&db);
+    }
+    Ok(())
+}
+#[tauri::command]
+async fn ai_run(app: AppHandle, guide: String, task: String, text: String) -> Result<String, String> {
+    let st = app.state::<Store>();
+    // un plumo.md dans le dossier des données remplace le guide intégré (personnalisation)
+    let guide = fs::read_to_string(st.dir.join("plumo.md")).ok().filter(|g| !g.trim().is_empty()).unwrap_or(guide);
+    let system = format!("{guide}\n\n## Ta tâche maintenant\n\n{task}");
     let (url, wanted) = ai_base(&st);
     let model = ai_pick_model(&url, &wanted).await?;
     let body = serde_json::json!({
@@ -1125,7 +1163,7 @@ pub fn run() {
             get_autostart, set_autostart, fx_enabled, data_dir, check_update, pending_update, install_update,
             reopen_last, duplicate_note, arrange_notes, snap_note, unlink_note,
             get_projects, save_project, delete_project, focus_project,
-            ai_status, ai_warmup, ai_run
+            ai_status, ai_warmup, ai_run, ai_pull
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de Plume")
