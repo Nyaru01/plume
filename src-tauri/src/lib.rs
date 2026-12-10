@@ -133,6 +133,7 @@ pub struct Note {
     pub h: f64,
     pub pinned: bool,
     pub collapsed: bool,
+    pub ghost: bool,
     pub open: bool,
     pub archived: bool,
     pub trashed: bool,
@@ -156,6 +157,7 @@ impl Default for Note {
             h: 320.0,
             pinned: false,
             collapsed: false,
+            ghost: false,
             open: true,
             archived: false,
             trashed: false,
@@ -192,6 +194,7 @@ struct Db {
 pub struct Store {
     dir: PathBuf,
     db: Mutex<Db>,
+    last_closed: Mutex<Option<String>>,
 }
 
 impl Store {
@@ -210,7 +213,7 @@ impl Store {
             n.color = migrate_color(&n.color);
         }
         db.settings.default_color = migrate_color(&db.settings.default_color);
-        Store { dir, db: Mutex::new(db) }
+        Store { dir, db: Mutex::new(db), last_closed: Mutex::new(None) }
     }
     fn persist(&self, db: &Db) {
         let tmp = self.dir.join("notes.json.tmp");
@@ -457,6 +460,9 @@ async fn set_note_state(app: AppHandle, id: String, open: Option<bool>, archived
         let mut db = st.db.lock().unwrap();
         let Some(n) = db.notes.iter_mut().find(|n| n.id == id) else { return };
         if let Some(v) = open { n.open = v; }
+        if open == Some(false) || archived == Some(true) || trashed == Some(true) {
+            *st.last_closed.lock().unwrap() = Some(n.id.clone());
+        }
         if let Some(v) = archived { n.archived = v; }
         if let Some(v) = trashed { n.trashed = v; }
         if n.archived || n.trashed { n.open = false; }
@@ -507,6 +513,65 @@ async fn show_all_cmd(app: AppHandle) {
 #[tauri::command]
 fn hide_all_cmd(app: AppHandle) {
     hide_all(&app);
+}
+
+#[tauri::command]
+async fn reopen_last(app: AppHandle) {
+    let id = app.state::<Store>().last_closed.lock().unwrap().take();
+    if let Some(id) = id {
+        open_note(app, id).await;
+    }
+}
+
+#[tauri::command]
+async fn duplicate_note(app: AppHandle, id: String) {
+    let n = {
+        let st = app.state::<Store>();
+        let mut db = st.db.lock().unwrap();
+        let Some(src) = db.notes.iter().find(|n| n.id == id).cloned() else { return };
+        let fresh = Note::default();
+        let n = Note { id: fresh.id, created: fresh.created, updated: fresh.updated, x: src.x + 28.0, y: src.y + 28.0, reminder: None, open: true, archived: false, trashed: false, ..src };
+        db.notes.push(n.clone());
+        st.persist(&db);
+        n
+    };
+    open_note_window(&app, &n);
+    let _ = app.emit("notes-changed", ());
+}
+
+/// Lay open notes out in tidy columns on the primary screen, keeping their sizes.
+fn arrange(app: &AppHandle) {
+    let Some(m) = app.primary_monitor().ok().flatten() else { return };
+    let s = m.scale_factor();
+    let (ox, oy) = (m.position().x as f64 / s, m.position().y as f64 / s);
+    let sh = m.size().height as f64 / s - 60.0; // keep clear of the taskbar
+    let st = app.state::<Store>();
+    let mut db = st.db.lock().unwrap();
+    let (gap, mut x, mut y, mut colw) = (16.0, ox + 24.0, oy + 24.0, 0.0f64);
+    let mut list: Vec<&mut Note> = db.notes.iter_mut().filter(|n| n.open && !n.archived && !n.trashed).collect();
+    list.sort_by_key(|n| -n.updated);
+    for n in list {
+        let h = if n.collapsed { 46.0 } else { n.h };
+        if y + h > oy + sh && y > oy + 24.0 {
+            x += colw + gap;
+            y = oy + 24.0;
+            colw = 0.0;
+        }
+        n.x = x;
+        n.y = y;
+        if let Some(w) = app.get_webview_window(&format!("note-{}", n.id)) {
+            let _ = w.set_position(tauri::LogicalPosition::new(x, y));
+            let _ = w.show();
+        }
+        y += h + gap;
+        colw = colw.max(n.w);
+    }
+    st.persist(&db);
+}
+
+#[tauri::command]
+async fn arrange_notes(app: AppHandle) {
+    arrange(&app);
 }
 
 #[tauri::command]
@@ -562,10 +627,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let on = app.autolaunch().is_enabled().unwrap_or(false);
     let auto_i = CheckMenuItem::with_id(app, "auto", "Lancer au démarrage", true, on, None::<&str>)?;
     let upd_i = MenuItem::with_id(app, "update", "Rechercher des mises à jour", true, None::<&str>)?;
+    let arr_i = MenuItem::with_id(app, "arrange", "Ranger les notes", true, None::<&str>)?;
     let quit_i = MenuItem::with_id(app, "quit", "Quitter", true, None::<&str>)?;
     let s1 = PredefinedMenuItem::separator(app)?;
     let s2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&new_i, &hub_i, &s1, &show_i, &hide_i, &s2, &auto_i, &upd_i, &quit_i])?;
+    let menu = Menu::with_items(app, &[&new_i, &hub_i, &s1, &show_i, &hide_i, &arr_i, &s2, &auto_i, &upd_i, &quit_i])?;
     let auto_c = auto_i.clone();
     TrayIconBuilder::with_id("main")
         .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
@@ -599,6 +665,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     }
                 });
             }
+            "arrange" => arrange(app),
             "quit" => app.exit(0),
             _ => {}
         })
@@ -716,7 +783,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_notes, get_note, update_note, new_note, open_note, set_note_state, delete_note,
             empty_trash, show_hub_cmd, show_all_cmd, hide_all_cmd, get_settings, set_settings,
-            get_autostart, set_autostart, fx_enabled, data_dir, check_update, pending_update, install_update
+            get_autostart, set_autostart, fx_enabled, data_dir, check_update, pending_update, install_update,
+            reopen_last, duplicate_note, arrange_notes
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de Plume")

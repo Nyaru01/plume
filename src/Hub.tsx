@@ -6,7 +6,8 @@ import {
   ArchiveRestore, RotateCcw, Eye, EyeOff, Keyboard, FolderOpen,
 } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, LayoutGrid } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
 import { api, COLORS, Note, Settings, norm, ago, fmtDate, updates } from "./api";
 
 type Tab = "notes" | "archive" | "trash" | "settings";
@@ -48,6 +49,7 @@ export default function Hub() {
     const k = (e: KeyboardEvent) => {
       if (e.key === "Escape") { if (q) setQ(""); else win.hide(); }
       else if (e.ctrlKey && e.key.toLowerCase() === "n") { e.preventDefault(); api.create(); }
+      else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "t") { e.preventDefault(); invoke("reopen_last"); }
       else if (e.ctrlKey && e.key.toLowerCase() === "k") { e.preventDefault(); input.current?.focus(); input.current?.select(); }
       else if (e.key === "Enter" && document.activeElement === input.current && list[0]) api.open(list[0].id);
     };
@@ -90,6 +92,7 @@ export default function Hub() {
           <div className="side-bottom">
             <SideItem icon={<Eye size={16} />} label="Afficher les notes" click={() => api.showAll()} />
             <SideItem icon={<EyeOff size={16} />} label="Masquer les notes" click={() => api.hideAll()} />
+            <SideItem icon={<LayoutGrid size={16} />} label="Ranger les notes" click={() => invoke("arrange_notes")} />
             <SideItem icon={<Cog size={16} />} label="Réglages" on={tab === "settings"} click={() => setTab("settings")} />
           </div>
         </nav>
@@ -211,7 +214,7 @@ function SettingsPane() {
       <div className="side-label"><Keyboard size={13} /> Raccourcis</div>
       <div className="shortcuts">
         {[["Ctrl+Alt+N", "Nouvelle note (partout)"], ["Ctrl+Alt+K", "Ouvrir la recherche (partout)"], ["Ctrl+N", "Nouvelle note"], ["Ctrl+W", "Fermer la note"],
-          ["Ctrl+Maj+D", "Épingler au premier plan"], ["Double-clic barre", "Replier la note"], ["Ctrl+1", "Case à cocher"], ["Ctrl+T", "Titre"], ["Ctrl+clic", "Ouvrir un lien"], ["[ ]  ·  #  ·  -", "Checklist · titre · liste"]]
+          ["Ctrl+Maj+D", "Épingler au premier plan"], ["Double-clic barre", "Replier la note"], ["Ctrl+1", "Case à cocher"], ["Ctrl+T", "Titre"], ["Ctrl+Maj+T", "Rouvrir la dernière note fermée"], ["Ctrl+clic", "Ouvrir un lien"], ["[ ]  ·  #  ·  -", "Checklist · titre · liste"]]
           .map(([k, d]) => <div key={k} className="sc"><kbd>{k}</kbd><span>{d}</span></div>)}
       </div>
       <div className="side-label"><FolderOpen size={13} /> Données</div>

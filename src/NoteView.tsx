@@ -7,13 +7,22 @@ import Placeholder from "@tiptap/extension-placeholder";
 import Link from "@tiptap/extension-link";
 import Image from "@tiptap/extension-image";
 import Highlight from "@tiptap/extension-highlight";
+import { TextSelection } from "@tiptap/pm/state";
+import { Node as PMNode } from "@tiptap/pm/model";
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Pin, PinOff, ChevronsUpDown, MoreHorizontal, X, Plus, Bold, Italic, Strikethrough, Heading2,
-  List, ListChecks, Highlighter, Bell, Archive, Trash2, Search,
+  List, ListChecks, Highlighter, Bell, Archive, Trash2, Search, Copy, CopyPlus, Ghost, ListX,
 } from "lucide-react";
+
+function taskStats(doc: PMNode) {
+  let done = 0, total = 0;
+  doc.descendants((n) => { if (n.type.name === "taskItem") { total++; if (n.attrs.checked) done++; } });
+  return { done, total };
+}
 import { api, COLORS, Note, tagsOf, fmtDate, ago } from "./api";
 
 const BAR = 46;
@@ -22,6 +31,7 @@ export default function NoteView({ id }: { id: string }) {
   const win = getCurrentWindow();
   const [note, setNote] = useState<Note | null>(null);
   const [menu, setMenu] = useState(false);
+  const [stats, setStats] = useState({ done: 0, total: 0 });
   const noteRef = useRef<Note | null>(null);
   noteRef.current = note;
   const pending = useRef<Partial<Note>>({});
@@ -55,13 +65,24 @@ export default function NoteView({ id }: { id: string }) {
         name: "quickShortcuts",
         addKeyboardShortcuts() {
           return {
-            "Mod-1": () => this.editor.commands.toggleTaskList(),
+            // inside a checklist: add a new box below; otherwise turn every selected line into a box
+            "Mod-1": () => {
+              const ed = this.editor;
+              if (ed.isActive("taskItem")) {
+                return ed.chain()
+                  .command(({ tr }) => { tr.setSelection(TextSelection.create(tr.doc, tr.selection.$from.end())); return true; })
+                  .splitListItem("taskItem").run();
+              }
+              return ed.commands.toggleTaskList();
+            },
             "Mod-t": () => this.editor.commands.toggleHeading({ level: 2 }),
           };
         },
       }),
     ],
+    onCreate: ({ editor }) => setStats(taskStats(editor.state.doc)),
     onUpdate: ({ editor }) => {
+      setStats(taskStats(editor.state.doc));
       const text = editor.getText({ blockSeparator: "\n" });
       queue({ content: editor.getHTML(), text, tags: tagsOf(text) });
     },
@@ -93,6 +114,7 @@ export default function NoteView({ id }: { id: string }) {
       if (!n) return;
       setNote(n);
       editor.commands.setContent(n.content || "", false);
+      setStats(taskStats(editor.state.doc));
       requestAnimationFrame(() => {
         win.show();
         if (!n.content) { win.setFocus(); editor.commands.focus("end"); }
@@ -143,6 +165,7 @@ export default function NoteView({ id }: { id: string }) {
       else if (key === "n") { e.preventDefault(); api.create(); }
       else if (key === "w") { e.preventDefault(); close(); }
       else if (key === "d" && e.shiftKey) { e.preventDefault(); togglePin(); }
+      else if (key === "t" && e.shiftKey) { e.preventDefault(); invoke("reopen_last"); }
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
@@ -157,10 +180,11 @@ export default function NoteView({ id }: { id: string }) {
   if (!note) return <div className="note" />;
 
   return (
-    <div className={`note ${note.collapsed ? "collapsed" : ""} ${menu ? "menu-open" : ""}`} data-color={note.color}>
+    <div className={`note ${note.collapsed ? "collapsed" : ""} ${menu ? "menu-open" : ""} ${note.ghost ? "ghost" : ""}`} data-color={note.color}>
       <header className="bar" onMouseDown={onBarDown}>
         <div className="bar-left">
           {note.pinned ? <Pin size={13} className="pin-ind" /> : <span className="dot" />}
+          {stats.total > 0 && <Progress {...stats} />}
           <span className="bar-date">{ago(note.updated)}</span>
           {note.collapsed && <span className="bar-title">{note.text.split("\n").find((l) => l.trim()) || "Note"}</span>}
         </div>
@@ -175,7 +199,7 @@ export default function NoteView({ id }: { id: string }) {
         </div>
       </header>
 
-      {menu && <NoteMenu note={note} patch={patch} onClose={() => setMenu(false)} id={id} />}
+      {menu && <NoteMenu note={note} patch={patch} onClose={() => setMenu(false)} id={id} editor={editor} hasChecked={stats.done > 0} />}
 
       <div className="body" onMouseDown={(e) => { if (e.target === e.currentTarget) editor?.commands.focus("end"); }}>
         <EditorContent editor={editor} className="editor" />
@@ -223,7 +247,40 @@ function Toolbar({ editor }: { editor: Editor | null }) {
   );
 }
 
-function NoteMenu({ note, patch, onClose, id }: { note: Note; patch: (p: Partial<Note>) => void; onClose: () => void; id: string }) {
+function Progress({ done, total }: { done: number; total: number }) {
+  const r = 6, c = 2 * Math.PI * r, all = done === total;
+  return (
+    <span className={`prog ${all ? "all" : ""}`} title={`${done} sur ${total} terminées`}>
+      <svg width="16" height="16" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r={r} className="prog-bg" />
+        <circle cx="8" cy="8" r={r} className="prog-fg" strokeDasharray={c} strokeDashoffset={c * (1 - done / total)} />
+      </svg>
+      {done}/{total}
+    </span>
+  );
+}
+
+/** Delete checked items; a list whose items are all checked goes away entirely. */
+function removeChecked(editor: Editor) {
+  const ranges: [number, number][] = [];
+  editor.state.doc.descendants((n, pos) => {
+    if (n.type.name === "taskList") {
+      let all = true;
+      n.forEach((c) => { if (!c.attrs.checked) all = false; });
+      if (all) { ranges.push([pos, pos + n.nodeSize]); return false; }
+    } else if (n.type.name === "taskItem" && n.attrs.checked) {
+      ranges.push([pos, pos + n.nodeSize]);
+      return false;
+    }
+    return true;
+  });
+  const tr = editor.state.tr;
+  ranges.sort((a, b) => b[0] - a[0]).forEach(([a, b]) => tr.delete(a, b));
+  editor.view.dispatch(tr);
+}
+
+function NoteMenu({ note, patch, onClose, id, editor, hasChecked }: { note: Note; patch: (p: Partial<Note>) => void; onClose: () => void; id: string; editor: Editor | null; hasChecked: boolean }) {
+  const [copied, setCopied] = useState(false);
   const toLocal = (t: number) => { const d = new Date(t); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const setRem = (t: number | null) => { patch({ reminder: t }); };
   const inHour = () => Date.now() + 3600_000;
@@ -246,6 +303,15 @@ function NoteMenu({ note, patch, onClose, id }: { note: Note; patch: (p: Partial
         </div>
         <input type="datetime-local" className="dt" value={note.reminder ? toLocal(note.reminder) : ""}
           onChange={(e) => setRem(e.target.value ? new Date(e.target.value).getTime() : null)} />
+        <div className="sep" />
+        <button className="mi" onClick={() => patch({ ghost: !note.ghost })}>
+          <Ghost size={14} /> Mode fantôme <span className={`switch sm ${note.ghost ? "on" : ""}`}><span /></span>
+        </button>
+        {hasChecked && editor && <button className="mi" onClick={() => { removeChecked(editor); onClose(); }}><ListX size={14} /> Retirer les éléments cochés</button>}
+        <button className="mi" onClick={() => { navigator.clipboard.writeText(editor?.getText({ blockSeparator: "\n" }) ?? note.text); setCopied(true); setTimeout(onClose, 600); }}>
+          <Copy size={14} /> {copied ? "Copié ✓" : "Copier le texte"}
+        </button>
+        <button className="mi" onClick={() => { invoke("duplicate_note", { id }); onClose(); }}><CopyPlus size={14} /> Dupliquer</button>
         <div className="sep" />
         <button className="mi" onClick={() => api.setState(id, { archived: true })}><Archive size={14} /> Archiver</button>
         <button className="mi danger" onClick={() => api.setState(id, { trashed: true })}><Trash2 size={14} /> Mettre à la corbeille</button>
