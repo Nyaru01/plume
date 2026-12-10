@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Editor } from "@tiptap/react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
-  Sparkles, SpellCheck, Wand2, Scissors, Briefcase, ListChecks, ListTodo, AlignLeft, Languages, Type,
+  SpellCheck, PenLine, Scissors, Briefcase, ListChecks, ListTodo, AlignLeft, Languages, Type,
   MessageCircleQuestion, Check, Copy, CornerDownLeft, X, Loader2, ArrowUp,
 } from "lucide-react";
 import { ai, AiStatus } from "./api";
@@ -18,7 +18,7 @@ type Action = { id: string; label: string; icon: React.ReactNode; prompt: string
 const ACTIONS: Action[] = [
   { id: "fix", label: "Corriger l'orthographe", icon: <SpellCheck size={14} />,
     prompt: "Corrige l'orthographe, la grammaire, les accents et la ponctuation. Ne change ni le style, ni le sens, ni la structure (titres, listes, cases)." },
-  { id: "clear", label: "Rendre plus clair", icon: <Wand2 size={14} />,
+  { id: "clear", label: "Rendre plus clair", icon: <PenLine size={14} />,
     prompt: "Reformule pour que ce soit plus clair et fluide, sans perdre d'information. Garde la structure (titres, listes, cases)." },
   { id: "short", label: "Raccourcir", icon: <Scissors size={14} />,
     prompt: "Raccourcis le texte au maximum en gardant toutes les informations importantes." },
@@ -173,9 +173,9 @@ export function AiButton({ editor }: { editor: Editor | null }) {
 
   return (
     <div className="ai-wrap" ref={ref}>
-      <button className={`ib ai-btn ${open ? "on" : ""}`} title="Assistant IA" onMouseDown={(e) => e.preventDefault()}
+      <button className={`ib ai-btn ${open ? "on" : ""}`} title="Assistant Plumo (IA locale)" onMouseDown={(e) => e.preventDefault()}
         onClick={() => (open ? reset() : setOpen(true))}>
-        <Sparkles size={14} />
+        <PlumoIcon size={15} />
       </button>
       {open && (
         <div className="ai-pop" onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }}>
@@ -210,7 +210,7 @@ export function AiButton({ editor }: { editor: Editor | null }) {
           ) : (
             <>
               <div className="ai-scope">
-                <Sparkles size={12} /> {sel ? "Sur la sélection" : "Sur toute la note"}
+                {sel ? "Sur la sélection" : "Sur toute la note"}
                 {status?.model && <span className="ai-model">{status.model}</span>}
               </div>
               <div className="ai-list">
@@ -232,5 +232,17 @@ export function AiButton({ editor }: { editor: Editor | null }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** Plumo, the mascot, drawn as a line icon in the same style as the other icons. */
+export function PlumoIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 5c4.1 0 7 2.9 7 7 0 4.2-3 7-7 7s-7-2.8-7-7c0-4.1 2.9-7 7-7Z" />
+      <path d="M12 5c0-1.5.9-2.5 2.3-2.7" />
+      <circle cx="9.7" cy="11.8" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="14.3" cy="11.8" r="1.1" fill="currentColor" stroke="none" />
+    </svg>
   );
 }

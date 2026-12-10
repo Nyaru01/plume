@@ -389,14 +389,12 @@ ul[data-type="taskList"] li:hover { background: color-mix(in srgb, var(--n-ink) 
 
 /* ---------- v1.6 : assistant IA (Ollama) ---------- */
 .ai-wrap { position: static; }
-.ai-btn { color: var(--accent); }
-.ai-btn:hover, .ai-btn.on { color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent-2)) !important; }
 .ai-pop { position: fixed; right: 8px; bottom: 42px; z-index: 20; width: min(300px, calc(100vw - 16px));
   max-height: calc(100vh - 58px); overflow: auto; padding: 8px; border-radius: 12px; color: var(--ink);
   background: var(--panel); box-shadow: var(--shadow), 0 0 0 1px var(--line); animation: drop .14s ease-out;
   font-size: 12.5px; scrollbar-width: thin; }
 .ai-scope { display: flex; align-items: center; gap: 5px; padding: 2px 4px 7px; color: var(--ink-3); font-size: 11.5px; }
-.ai-scope svg { color: var(--accent); }
+
 .ai-model { margin-left: auto; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent); font-size: 10.5px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-list { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }

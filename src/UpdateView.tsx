@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { Sparkles, X, ArrowRight } from "lucide-react";
+import { Feather, X, ArrowRight } from "lucide-react";
 import { updates, UpdateInfo } from "./api";
 
 export default function UpdateView() {
@@ -32,7 +32,7 @@ export default function UpdateView() {
         <span />
         {!busy && <button className="ib danger" title="Plus tard" onClick={() => win.close()}><X size={15} /></button>}
       </header>
-      <div className="upd-hero"><div className="upd-icon"><Sparkles size={22} /></div></div>
+      <div className="upd-hero"><div className="upd-icon"><Feather size={22} /></div></div>
       <h2>Plume {info.version} est disponible</h2>
       <p className="muted">Tu utilises la version {info.current}.</p>
       {info.notes && <div className="upd-notes">{info.notes}</div>}

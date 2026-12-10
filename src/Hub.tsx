@@ -10,7 +10,8 @@ import { RefreshCw, LayoutGrid } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { api, COLORS, Note, Settings, norm, ago, fmtDate, updates, projects as projApi, Project, PROJECT_COLORS, ai, AiStatus } from "./api";
 import { emit } from "@tauri-apps/api/event";
-import { FolderKanban, Monitor, Sparkles } from "lucide-react";
+import { FolderKanban, Monitor } from "lucide-react";
+import { PlumoIcon } from "./Ai";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import Mascot, { Mood } from "./Mascot";
 
@@ -151,7 +152,7 @@ export default function Hub() {
                   <Mascot mood={mood} />
                   <div>
                     <h1>{greeting()} 👋</h1>
-                    <p>{todo > 0 ? `${todo} tâche${todo > 1 ? "s" : ""} à faire` : done > 0 ? "Tout est coché, bravo ✨" : "Rien d'urgent pour l'instant"} · {active.length} note{active.length > 1 ? "s" : ""}</p>
+                    <p>{todo > 0 ? `${todo} tâche${todo > 1 ? "s" : ""} à faire` : done > 0 ? "Tout est coché, bravo !" : "Rien d'urgent pour l'instant"} · {active.length} note{active.length > 1 ? "s" : ""}</p>
                   </div>
                 </div>
               ) : (
@@ -298,7 +299,7 @@ function SettingsPane() {
       <Row title="Taille du texte" sub={`${s.fontSize} px`}>
         <input type="range" min={12} max={20} value={s.fontSize} onChange={(e) => up({ fontSize: +e.target.value })} />
       </Row>
-      <div className="side-label"><Sparkles size={13} /> Intelligence artificielle</div>
+      <div className="side-label"><PlumoIcon size={13} /> Intelligence artificielle</div>
       <AiRow />
       <div className="side-label"><Keyboard size={13} /> Raccourcis</div>
       <div className="shortcuts">
@@ -320,7 +321,7 @@ function AiRow() {
   const load = () => { setSt(null); ai.status().then(setSt); };
   useEffect(load, []);
   const sub = !st ? "Recherche d'Ollama…"
-    : st.ok ? (st.models.length ? `Ollama connecté · ${st.models.length} modèle(s) installé(s). Bouton ✨ en bas de chaque note.` : "Ollama est lancé mais aucun modèle n'est installé (ex. : ollama pull qwen3:4b-instruct).")
+    : st.ok ? (st.models.length ? `Ollama connecté · ${st.models.length} modèle(s) installé(s). Clique sur Plumo en bas de chaque note.` : "Ollama est lancé mais aucun modèle n'est installé (ex. : ollama pull qwen3:4b-instruct).")
     : "Ollama n'est pas détecté. L'IA reste 100 % locale et gratuite une fois installée.";
   return (
     <Row title="Assistant IA (Ollama)" sub={sub}>
