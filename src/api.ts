@@ -149,3 +149,20 @@ export function openTasks(notes: Note[]): OpenTask[] {
   }
   return out.sort((a, b) => Number(b.late) - Number(a.late));
 }
+
+/** Version courte pour les petites puces : « 2 h », « 15 min », « 3 j ». */
+export const lateShort = (t: number) => {
+  const m = Math.max(1, Math.round((Date.now() - t) / 60000));
+  return m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} j`;
+};
+
+/** Date courte : « 18:03 », « demain 9:00 », « 12 déc. 9:00 ». */
+export const shortDate = (t: number) => {
+  const d = new Date(t), now = new Date();
+  const hm = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(d) - day(now)) / 86400000);
+  if (diff === 0) return hm;
+  if (diff === 1) return `demain ${hm}`;
+  return `${d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} ${hm}`;
+};

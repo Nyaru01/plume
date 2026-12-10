@@ -33,7 +33,7 @@ function taskStats(doc: PMNode) {
   return { done, total };
 }
 import { AiButton } from "./Ai";
-import { api, COLORS, Note, tagsOf, fmtDate, ago, groupColor, projects as projApi, Project, isLate, lateBy, snoozeTimes } from "./api";
+import { api, COLORS, Note, tagsOf, fmtDate, ago, groupColor, projects as projApi, Project, isLate, lateBy, lateShort, shortDate, snoozeTimes } from "./api";
 
 const BAR = 46;
 
@@ -206,7 +206,12 @@ export default function NoteView({ id }: { id: string }) {
     await win.setAlwaysOnTop(v);
     patch({ pinned: v });
   };
-  const close = () => { flush(); setClosing(true); setTimeout(() => api.setState(id, { open: false }), 170); };
+  const close = () => {
+    // une note restée vide ne mérite pas d'encombrer le hub : on la supprime en la fermant
+    const empty = !!editor && editor.isEmpty && !editor.getHTML().includes("<img");
+    flush(); setClosing(true);
+    setTimeout(() => (empty ? invoke("delete_note", { id }) : api.setState(id, { open: false })), 170);
+  };
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -447,8 +452,8 @@ function ReminderChip({ at, set }: { at: number; set: (t: number | null) => void
   const late = at <= Date.now();
   return (
     <span className="rem-wrap">
-      <button className={`chip ${late ? "late" : ""}`} title={late ? "Rappel passé : reporter ou marquer comme fait" : "Rappel : cliquer pour le reporter ou le retirer"} onClick={() => setOpen((o) => !o)}>
-        <Bell size={12} /> {late ? lateBy(at) : fmtDate(at)}
+      <button className={`chip ${late ? "late" : ""}`} title={late ? `Rappel ${lateBy(at)} (${fmtDate(at)}) : reporter ou marquer comme fait` : `Rappel le ${fmtDate(at)} : cliquer pour le déplacer ou le retirer`} onClick={() => setOpen((o) => !o)}>
+        <Bell size={12} /> {late ? lateShort(at) : shortDate(at)}
       </button>
       {open && (
         <div className="rem-pop" onMouseLeave={() => setOpen(false)}>

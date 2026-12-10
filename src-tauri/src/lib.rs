@@ -769,8 +769,15 @@ async fn snap_note(app: AppHandle, id: String) {
         st.persist(&db);
     }
     if dx != 0 || dy != 0 {
-        // not registered as "expected": the group follows through on_moved
-        let _ = w.set_position(tauri::PhysicalPosition::new(me.0 + dx, me.1 + dy));
+        // Seuls la note et son ANCIEN groupe se décalent : le groupe qu'elle vient de rejoindre
+        // ne doit pas suivre, sinon l'alignement ne se fait jamais.
+        place(&app, &label, me.0 + dx, me.1 + dy);
+        for l in &mine {
+            let known = app.state::<MotionState>().0.lock().unwrap().last.get(l).copied();
+            if let Some(p) = known.or_else(|| app.get_webview_window(l).and_then(|w| w.outer_position().ok()).map(|p| (p.x, p.y))) {
+                place(&app, l, p.0 + dx, p.1 + dy);
+            }
+        }
     }
     // Côte à côte : même hauteur. L'une sous l'autre : même largeur. (Sauf notes repliées.)
     let tall = (80.0 * sf) as i32;
