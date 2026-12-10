@@ -8,7 +8,17 @@ import {
 import { getVersion } from "@tauri-apps/api/app";
 import { RefreshCw, LayoutGrid } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { api, COLORS, Note, Settings, norm, ago, fmtDate, updates } from "./api";
+import { api, COLORS, Note, Settings, norm, ago, fmtDate, updates, projects as projApi, Project, PROJECT_COLORS } from "./api";
+import { emit } from "@tauri-apps/api/event";
+import { FolderKanban, Monitor } from "lucide-react";
+import Mascot, { Mood } from "./Mascot";
+
+const openTasks = (n: Note) => (n.content.match(/data-checked="false"/g) ?? []).length;
+const doneTasks = (n: Note) => (n.content.match(/data-checked="true"/g) ?? []).length;
+function greeting() {
+  const h = new Date().getHours();
+  return h < 5 ? "Bonne nuit" : h < 12 ? "Bonjour" : h < 18 ? "Bon après-midi" : "Bonsoir";
+}
 
 type Tab = "notes" | "archive" | "trash" | "settings";
 
@@ -18,9 +28,19 @@ export default function Hub() {
   const [tab, setTab] = useState<Tab>("notes");
   const [q, setQ] = useState("");
   const [tag, setTag] = useState<string | null>(null);
+  const [projs, setProjs] = useState<Project[]>([]);
+  const [proj, setProj] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [focused, setFocused] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
-  const load = () => api.notes().then(setNotes);
+  const load = () => { projApi.list().then(setProjs); return api.notes().then(setNotes); };
+  const pick = (t: Tab, tg: string | null = null, p: string | null = null) => { setTab(t); setTag(tg); setProj(p); };
+  const newNote = async () => {
+    const n = await api.create();
+    if (proj) { await api.update(n.id, { project: proj }); emit("note-external"); }
+  };
+  const focusProject = (id: string | null) => { projApi.focus(id); setFocused(id); };
   useEffect(() => {
     load().then(() => requestAnimationFrame(() => { win.show(); win.setFocus(); input.current?.focus(); }));
     const u1 = listen("notes-changed", load);
@@ -33,9 +53,17 @@ export default function Hub() {
     return notes
       .filter((n) => (tab === "trash" ? n.trashed : tab === "archive" ? n.archived && !n.trashed : !n.archived && !n.trashed))
       .filter((n) => !tag || n.tags.includes(tag))
+      .filter((n) => !proj || n.project === proj)
       .filter((n) => !nq || norm(n.text).includes(nq))
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated - a.updated);
-  }, [notes, tab, q, tag]);
+  }, [notes, tab, q, tag, proj]);
+
+  const active = notes.filter((n) => !n.archived && !n.trashed);
+  const todo = active.reduce((s, n) => s + openTasks(n), 0);
+  const done = active.reduce((s, n) => s + doneTasks(n), 0);
+  const hour = new Date().getHours();
+  const mood: Mood = hour >= 23 || hour < 6 ? "sleepy" : done > 0 && todo === 0 ? "happy" : "idle";
+  const projName = projs.find((p) => p.id === proj);
 
   const tags = useMemo(() => {
     const m = new Map<string, number>();
@@ -48,14 +76,14 @@ export default function Hub() {
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key === "Escape") { if (q) setQ(""); else win.hide(); }
-      else if (e.ctrlKey && e.key.toLowerCase() === "n") { e.preventDefault(); api.create(); }
+      else if (e.ctrlKey && e.key.toLowerCase() === "n") { e.preventDefault(); newNote(); }
       else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "t") { e.preventDefault(); invoke("reopen_last"); }
       else if (e.ctrlKey && e.key.toLowerCase() === "k") { e.preventDefault(); input.current?.focus(); input.current?.select(); }
       else if (e.key === "Enter" && document.activeElement === input.current && list[0]) api.open(list[0].id);
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [q, list]);
+  }, [q, list, proj]);
 
   const drag = (e: React.MouseEvent) => {
     if (e.button === 0 && !(e.target as HTMLElement).closest("button, input")) win.startDragging();
@@ -72,7 +100,7 @@ export default function Hub() {
           <kbd>Ctrl K</kbd>
         </div>
         <div className="win-btns">
-          <button className="primary" onClick={() => api.create()}><Plus size={15} /> Nouvelle note</button>
+          <button className="primary" onClick={newNote}><Plus size={15} /> Nouvelle note</button>
           <button className="ib" title="Réduire" onClick={() => win.minimize()}><Minus size={15} /></button>
           <button className="ib danger" title="Fermer" onClick={() => win.hide()}><X size={15} /></button>
         </div>
@@ -80,13 +108,30 @@ export default function Hub() {
 
       <div className="hub-main">
         <nav className="side">
-          <SideItem icon={<StickyNote size={16} />} label="Notes" n={count("notes")} on={tab === "notes" && !tag} click={() => { setTab("notes"); setTag(null); }} />
-          <SideItem icon={<Archive size={16} />} label="Archives" n={count("archive")} on={tab === "archive"} click={() => { setTab("archive"); setTag(null); }} />
-          <SideItem icon={<Trash2 size={16} />} label="Corbeille" n={count("trash")} on={tab === "trash"} click={() => { setTab("trash"); setTag(null); }} />
-          {tags.length > 0 && <div className="side-label">Tags</div>}
+          <SideItem icon={<StickyNote size={16} />} label="Notes" n={count("notes")} on={tab === "notes" && !tag && !proj} click={() => pick("notes")} />
+          <SideItem icon={<Archive size={16} />} label="Archives" n={count("archive")} on={tab === "archive"} click={() => pick("archive")} />
+          <SideItem icon={<Trash2 size={16} />} label="Corbeille" n={count("trash")} on={tab === "trash"} click={() => pick("trash")} />
           <div className="side-tags">
+            <div className="side-label with-act">
+              <span><FolderKanban size={13} /> Projets</span>
+              <button className="ib xs" title="Nouveau projet" onClick={() => setAdding(true)}><Plus size={13} /></button>
+            </div>
+            {projs.map((p) => (
+              <div key={p.id} className={`proj-row ${proj === p.id ? "on" : ""}`}>
+                <button className="side-item" onClick={() => pick("notes", null, proj === p.id ? null : p.id)}>
+                  <span className="proj-dot" style={{ background: p.color }} />
+                  <span className="side-text">{p.name}</span>
+                  <span className="count">{active.filter((n) => n.project === p.id).length}</span>
+                </button>
+                <button className={`ib xs proj-act ${focused === p.id ? "on" : ""}`} title={focused === p.id ? "Réafficher toutes les notes" : "N'afficher que ce projet sur le bureau"}
+                  onClick={() => focusProject(focused === p.id ? null : p.id)}><Monitor size={13} /></button>
+              </div>
+            ))}
+            {adding && <NewProject n={projs.length} done={(p) => { setAdding(false); if (p) load(); }} />}
+            {!adding && projs.length === 0 && <button className="side-hint" onClick={() => setAdding(true)}>+ Créer un projet</button>}
+            {tags.length > 0 && <div className="side-label">Tags</div>}
             {tags.map(([t, n]) => (
-              <SideItem key={t} icon={<Hash size={14} />} label={t} n={n} on={tag === t} click={() => { setTab("notes"); setTag(tag === t ? null : t); }} />
+              <SideItem key={t} icon={<Hash size={14} />} label={t} n={n} on={tag === t} click={() => pick("notes", tag === t ? null : t)} />
             ))}
           </div>
           <div className="side-bottom">
@@ -100,19 +145,58 @@ export default function Hub() {
         <main className="content">
           {tab === "settings" ? <SettingsPane /> : (
             <>
-              <div className="content-head">
-                <h1>{tag ? `#${tag}` : tab === "notes" ? "Notes" : tab === "archive" ? "Archives" : "Corbeille"}</h1>
-                {tab === "trash" && list.length > 0 && <button className="pill ghost" onClick={() => api.emptyTrash()}>Vider la corbeille</button>}
-              </div>
+              {tab === "notes" && !tag && !proj && !q ? (
+                <div className="hero">
+                  <Mascot mood={mood} />
+                  <div>
+                    <h1>{greeting()} 👋</h1>
+                    <p>{todo > 0 ? `${todo} tâche${todo > 1 ? "s" : ""} à faire` : done > 0 ? "Tout est coché, bravo ✨" : "Rien d'urgent pour l'instant"} · {active.length} note{active.length > 1 ? "s" : ""}</p>
+                  </div>
+                </div>
+              ) : (
+                <div className="content-head">
+                  <h1>{projName ? <><span className="proj-dot big" style={{ background: projName.color }} />{projName.name}</> : tag ? `#${tag}` : tab === "notes" ? "Notes" : tab === "archive" ? "Archives" : "Corbeille"}</h1>
+                  {projName && <ProjectActions p={projName} onDeleted={() => { setProj(null); load(); }} />}
+                  {tab === "trash" && list.length > 0 && <button className="pill ghost" onClick={() => api.emptyTrash()}>Vider la corbeille</button>}
+                </div>
+              )}
               {list.length === 0 ? <Empty tab={tab} q={q} /> : (
                 <div className="grid">
-                  {list.map((n) => <Card key={n.id} n={n} tab={tab} />)}
+                  {list.map((n, i) => <Card key={n.id} n={n} tab={tab} i={i} project={projs.find((p) => p.id === n.project)} />)}
                 </div>
               )}
             </>
           )}
         </main>
       </div>
+    </div>
+  );
+}
+
+function NewProject({ n, done }: { n: number; done: (p: Project | null) => void }) {
+  const [name, setName] = useState("");
+  const color = PROJECT_COLORS[n % PROJECT_COLORS.length];
+  const save = async () => { done(name.trim() ? await projApi.save({ id: "", name: name.trim(), color }) : null); };
+  return (
+    <div className="proj-new">
+      <span className="proj-dot" style={{ background: color }} />
+      <input autoFocus value={name} placeholder="Nom du projet" onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter") save(); if (e.key === "Escape") { e.stopPropagation(); done(null); } }} onBlur={save} />
+    </div>
+  );
+}
+
+function ProjectActions({ p, onDeleted }: { p: Project; onDeleted: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <div className="proj-actions">
+      {PROJECT_COLORS.map((c) => (
+        <button key={c} className={`proj-sw ${p.color === c ? "sel" : ""}`} style={{ background: c }} title="Couleur du projet"
+          onClick={() => projApi.save({ ...p, color: c })} />
+      ))}
+      <button className={`pill ghost ${confirm ? "danger" : ""}`} onClick={() => (confirm ? projApi.remove(p.id).then(onDeleted) : setConfirm(true))}>
+        {confirm ? "Confirmer la suppression" : "Supprimer le projet"}
+      </button>
     </div>
   );
 }
@@ -142,13 +226,15 @@ function SideItem(p: { icon: React.ReactNode; label: string; n?: number; on?: bo
   );
 }
 
-function Card({ n, tab }: { n: Note; tab: Tab }) {
+function Card({ n, tab, i, project }: { n: Note; tab: Tab; i: number; project?: Project }) {
   const stop = (f: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); f(); };
   return (
-    <div className={`card ${n.open ? "is-open" : ""}`} data-color={n.color} onClick={() => tab !== "trash" && api.open(n.id)}>
+    <div className={`card ${n.open ? "is-open" : ""}`} data-color={n.color} style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }}
+      onClick={() => tab !== "trash" && api.open(n.id)}>
       <div className="card-body" dangerouslySetInnerHTML={{ __html: n.content || "<p class='muted'>Note vide</p>" }} />
       <div className="card-foot">
         <div className="card-meta">
+          {project && <span className="proj-chip"><span className="proj-dot" style={{ background: project.color }} />{project.name}</span>}
           {n.pinned && <Pin size={11} />}
           {n.reminder && <span className="chip sm"><Bell size={10} />{fmtDate(n.reminder)}</span>}
           {n.tags.slice(0, 3).map((t) => <span key={t} className="tag">#{t}</span>)}

@@ -31,7 +31,22 @@ function taskStats(doc: PMNode) {
   doc.descendants((n) => { if (n.type.name === "taskItem") { total++; if (n.attrs.checked) done++; } });
   return { done, total };
 }
-import { api, COLORS, Note, tagsOf, fmtDate, ago } from "./api";
+import { api, COLORS, Note, tagsOf, fmtDate, ago, groupColor, projects as projApi, Project } from "./api";
+
+function Confetti() {
+  const colors = ["#7c6cf6", "#f472b6", "#34d399", "#60a5fa", "#fbbf24", "#fb923c"];
+  return (
+    <div className="confetti" aria-hidden>
+      {Array.from({ length: 26 }, (_, i) => (
+        <i key={i} style={{
+          left: `${50 + (Math.random() - 0.5) * 30}%`, background: colors[i % colors.length],
+          "--dx": `${(Math.random() - 0.5) * 260}px`, "--dy": `${-60 - Math.random() * 140}px`,
+          "--r": `${Math.random() * 720 - 360}deg`, animationDelay: `${Math.random() * 80}ms`,
+        } as React.CSSProperties} />
+      ))}
+    </div>
+  );
+}
 
 const BAR = 46;
 
@@ -40,6 +55,24 @@ export default function NoteView({ id }: { id: string }) {
   const [note, setNote] = useState<Note | null>(null);
   const [menu, setMenu] = useState(false);
   const [stats, setStats] = useState({ done: 0, total: 0 });
+  const [closing, setClosing] = useState(false);
+  const [pulse, setPulse] = useState(false);
+  const [burst, setBurst] = useState(0);
+  const [projs, setProjs] = useState<Project[]>([]);
+  const wasAll = useRef(true);
+  useEffect(() => {
+    const all = stats.total > 0 && stats.done === stats.total;
+    if (all && !wasAll.current) setBurst(Date.now());
+    wasAll.current = all;
+  }, [stats]);
+  useEffect(() => {
+    projApi.list().then(setProjs);
+    const u1 = listen<string[]>("snapped", (e) => {
+      if (e.payload.includes(id)) { setPulse(true); setTimeout(() => setPulse(false), 700); }
+    });
+    const u2 = listen("notes-changed", () => projApi.list().then(setProjs));
+    return () => { u1.then((f) => f()); u2.then((f) => f()); };
+  }, []);
   const noteRef = useRef<Note | null>(null);
   noteRef.current = note;
   const pending = useRef<Partial<Note>>({});
@@ -130,7 +163,7 @@ export default function NoteView({ id }: { id: string }) {
     });
     const un = listen("note-external", async () => {
       const n = await api.note(id);
-      if (n) setNote((o) => (o ? { ...o, reminder: n.reminder, color: n.color, pinned: n.pinned, group: n.group } : n));
+      if (n) setNote((o) => (o ? { ...o, reminder: n.reminder, color: n.color, pinned: n.pinned, group: n.group, project: n.project } : n));
     });
     const un2 = listen<boolean>("collapse-all", (e) => {
       if (noteRef.current && noteRef.current.collapsed !== e.payload) toggleCollapse();
@@ -169,7 +202,7 @@ export default function NoteView({ id }: { id: string }) {
     await win.setAlwaysOnTop(v);
     patch({ pinned: v });
   };
-  const close = () => { flush(); api.setState(id, { open: false }); };
+  const close = () => { flush(); setClosing(true); setTimeout(() => api.setState(id, { open: false }), 170); };
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -193,13 +226,20 @@ export default function NoteView({ id }: { id: string }) {
   };
 
   if (!note) return <div className="note" />;
+  const project = projs.find((p) => p.id === note.project);
 
   return (
-    <div className={`note ${note.collapsed ? "collapsed" : ""} ${menu ? "menu-open" : ""} ${note.ghost ? "ghost" : ""}`} data-color={note.color}>
+    <div className={`note ${note.collapsed ? "collapsed" : ""} ${menu ? "menu-open" : ""} ${note.ghost ? "ghost" : ""} ${note.group ? "grouped" : ""} ${pulse ? "snap-pulse" : ""} ${closing ? "closing" : ""}`}
+      data-color={note.color} style={note.group ? ({ "--g": groupColor(note.group) } as React.CSSProperties) : undefined}>
+      {burst > 0 && <Confetti key={burst} />}
       <header className="bar" onMouseDown={onBarDown}>
         <div className="bar-left">
-          {note.pinned ? <Pin size={13} className="pin-ind" /> : <span className="dot" />}
-          {note.group && <span className="linked" title="Aimantée à d'autres notes : elles bougent ensemble"><Magnet size={12} /></span>}
+          {note.pinned ? <Pin size={13} className="pin-ind" /> : <span className="dot" style={project ? { background: project.color, opacity: 1 } : undefined} title={project?.name} />}
+          {note.group && (
+            <button className="linked" title="Aimantée : bouge avec ses voisines. Clique pour détacher." onClick={() => invoke("unlink_note", { id })}>
+              <Magnet size={12} className="ico-on" /><Unlink size={12} className="ico-off" />
+            </button>
+          )}
           {stats.total > 0 && <Progress {...stats} />}
           <span className="bar-date">{ago(note.updated)}</span>
           {note.collapsed && <span className="bar-title">{note.text.split("\n").find((l) => l.trim()) || "Note"}</span>}
@@ -215,7 +255,7 @@ export default function NoteView({ id }: { id: string }) {
         </div>
       </header>
 
-      {menu && <NoteMenu note={note} patch={patch} onClose={() => setMenu(false)} id={id} editor={editor} hasChecked={stats.done > 0} />}
+      {menu && <NoteMenu note={note} patch={patch} onClose={() => setMenu(false)} id={id} editor={editor} hasChecked={stats.done > 0} projs={projs} />}
 
       <div className="body" onMouseDown={(e) => { if (e.target === e.currentTarget) editor?.commands.focus("end"); }}>
         <EditorContent editor={editor} className="editor" />
@@ -305,7 +345,7 @@ function removeChecked(editor: Editor) {
   editor.view.dispatch(tr);
 }
 
-function NoteMenu({ note, patch, onClose, id, editor, hasChecked }: { note: Note; patch: (p: Partial<Note>) => void; onClose: () => void; id: string; editor: Editor | null; hasChecked: boolean }) {
+function NoteMenu({ note, patch, onClose, id, editor, hasChecked, projs }: { note: Note; patch: (p: Partial<Note>) => void; onClose: () => void; id: string; editor: Editor | null; hasChecked: boolean; projs: Project[] }) {
   const [copied, setCopied] = useState(false);
   const toLocal = (t: number) => { const d = new Date(t); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const setRem = (t: number | null) => { patch({ reminder: t }); };
@@ -320,6 +360,16 @@ function NoteMenu({ note, patch, onClose, id, editor, hasChecked }: { note: Note
           {COLORS.map((c) => (
             <button key={c.id} title={c.name} data-color={c.id} className={`sw ${note.color === c.id ? "sel" : ""}`} onClick={() => patch({ color: c.id })} />
           ))}
+        </div>
+        <div className="menu-label">Projet</div>
+        <div className="rem">
+          <button className={`pill ${!note.project ? "sel" : "ghost"}`} onClick={() => patch({ project: null })}>Aucun</button>
+          {projs.map((p) => (
+            <button key={p.id} className={`pill ${note.project === p.id ? "sel" : "ghost"}`} onClick={() => patch({ project: p.id })}>
+              <span className="proj-dot" style={{ background: p.color }} /> {p.name}
+            </button>
+          ))}
+          {projs.length === 0 && <span className="muted small">Crée des projets dans le hub (Ctrl+K)</span>}
         </div>
         <div className="menu-label">Rappel</div>
         <div className="rem">

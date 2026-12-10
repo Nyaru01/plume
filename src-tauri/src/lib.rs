@@ -136,6 +136,7 @@ pub struct Note {
     pub collapsed: bool,
     pub ghost: bool,
     pub group: Option<String>,
+    pub project: Option<String>,
     pub open: bool,
     pub archived: bool,
     pub trashed: bool,
@@ -161,6 +162,7 @@ impl Default for Note {
             collapsed: false,
             ghost: false,
             group: None,
+            project: None,
             open: true,
             archived: false,
             trashed: false,
@@ -187,10 +189,19 @@ impl Default for Settings {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+}
+
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 struct Db {
     notes: Vec<Note>,
+    projects: Vec<Project>,
     settings: Settings,
 }
 
@@ -533,7 +544,7 @@ async fn duplicate_note(app: AppHandle, id: String) {
         let mut db = st.db.lock().unwrap();
         let Some(src) = db.notes.iter().find(|n| n.id == id).cloned() else { return };
         let fresh = Note::default();
-        let n = Note { id: fresh.id, created: fresh.created, updated: fresh.updated, x: src.x + 28.0, y: src.y + 28.0, reminder: None, group: None, open: true, archived: false, trashed: false, ..src };
+        let n = Note { id: fresh.id, created: fresh.created, updated: fresh.updated, x: src.x + 28.0, y: src.y + 28.0, reminder: None, group: None, project: src.project.clone(), open: true, archived: false, trashed: false, ..src };
         db.notes.push(n.clone());
         st.persist(&db);
         n
@@ -707,6 +718,61 @@ async fn snap_note(app: AppHandle, id: String) {
         let _ = w.set_position(tauri::PhysicalPosition::new(me.0 + dx, me.1 + dy));
     }
     let _ = app.emit("note-external", ());
+    let _ = app.emit("snapped", vec![id, other]);
+}
+
+// ---------------- projects ----------------
+#[tauri::command]
+fn get_projects(st: S) -> Vec<Project> {
+    st.db.lock().unwrap().projects.clone()
+}
+
+#[tauri::command]
+fn save_project(app: AppHandle, st: S, project: Project) -> Project {
+    let mut p = project;
+    {
+        let mut db = st.db.lock().unwrap();
+        if p.id.is_empty() {
+            p.id = uuid::Uuid::new_v4().simple().to_string()[..10].to_string();
+            db.projects.push(p.clone());
+        } else if let Some(e) = db.projects.iter_mut().find(|e| e.id == p.id) {
+            *e = p.clone();
+        }
+        st.persist(&db);
+    }
+    let _ = app.emit("notes-changed", ());
+    p
+}
+
+#[tauri::command]
+fn delete_project(app: AppHandle, st: S, id: String) {
+    {
+        let mut db = st.db.lock().unwrap();
+        db.projects.retain(|p| p.id != id);
+        for n in db.notes.iter_mut().filter(|n| n.project.as_deref() == Some(id.as_str())) {
+            n.project = None;
+        }
+        st.persist(&db);
+    }
+    let _ = app.emit("notes-changed", ());
+    let _ = app.emit("note-external", ());
+}
+
+/// Show only one project's notes on the desktop (None = every open note).
+#[tauri::command]
+async fn focus_project(app: AppHandle, id: Option<String>) {
+    let list: Vec<Note> = {
+        let st = app.state::<Store>();
+        let db = st.db.lock().unwrap();
+        db.notes.iter().filter(|n| n.open && !n.archived && !n.trashed).cloned().collect()
+    };
+    for n in &list {
+        if id.is_none() || n.project == id {
+            open_note_window(&app, n);
+        } else if let Some(w) = app.get_webview_window(&format!("note-{}", n.id)) {
+            let _ = w.hide();
+        }
+    }
 }
 
 #[tauri::command]
@@ -945,7 +1011,8 @@ pub fn run() {
             get_notes, get_note, update_note, new_note, open_note, set_note_state, delete_note,
             empty_trash, show_hub_cmd, show_all_cmd, hide_all_cmd, get_settings, set_settings,
             get_autostart, set_autostart, fx_enabled, data_dir, check_update, pending_update, install_update,
-            reopen_last, duplicate_note, arrange_notes, snap_note, unlink_note
+            reopen_last, duplicate_note, arrange_notes, snap_note, unlink_note,
+            get_projects, save_project, delete_project, focus_project
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de Plume")

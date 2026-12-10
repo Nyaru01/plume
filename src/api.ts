@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 export type Note = {
   id: string; content: string; text: string; color: string;
   x: number; y: number; w: number; h: number;
-  pinned: boolean; collapsed: boolean; ghost: boolean; group: string | null; open: boolean; archived: boolean; trashed: boolean;
+  pinned: boolean; collapsed: boolean; ghost: boolean; group: string | null; project: string | null; open: boolean; archived: boolean; trashed: boolean;
   tags: string[]; reminder: number | null; created: number; updated: number;
 };
 export type Settings = { initialized: boolean; theme: "system" | "light" | "dark"; defaultColor: string; fontSize: number };
@@ -63,4 +63,20 @@ export const updates = {
   check: () => invoke<UpdateInfo | null>("check_update"),
   pending: () => invoke<UpdateInfo | null>("pending_update"),
   install: () => invoke("install_update"),
+};
+
+export type Project = { id: string; name: string; color: string };
+export const projects = {
+  list: () => invoke<Project[]>("get_projects"),
+  save: (project: Project) => invoke<Project>("save_project", { project }),
+  remove: (id: string) => invoke("delete_project", { id }),
+  focus: (id: string | null) => invoke("focus_project", { id }),
+};
+export const PROJECT_COLORS = ["#7c6cf6", "#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#14b8a6", "#8b5cf6"];
+
+/** Stable hue for a magnet group, so linked notes share a colour. */
+export const groupColor = (g: string) => {
+  let h = 0;
+  for (const ch of g) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return `hsl(${h} 70% 58%)`;
 };
