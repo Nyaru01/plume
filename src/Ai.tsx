@@ -246,6 +246,9 @@ export function PlumoIcon({ size = 14 }: { size?: number }) {
 }
 
 
+/** Modèle optionnel « qualité » (testé : meilleure rédaction, ~6 mots/s sans carte graphique). */
+export const PREMIUM = { model: "ministral-3:8b", label: "Ministral 3 8B", size: "5,6" };
+
 /** Shown when the AI can't run: guides the user, installs the model in one click. */
 export function AiSetup({ status, onChange, compact }: { status: AiStatus | null; onChange: (s: AiStatus) => void; compact?: boolean }) {
   const [pull, setPull] = useState<{ pct: number; label: string } | null>(null);
@@ -258,7 +261,7 @@ export function AiSetup({ status, onChange, compact }: { status: AiStatus | null
     return () => clearInterval(t);
   }, [status?.ok]);
 
-  async function install() {
+  async function install(model: string) {
     setErr(null); setPull({ pct: 0, label: "Connexion…" });
     const un = await listen<{ status: string; completed?: number; total?: number }>("ai-pull", (e) => {
       const { status: s, completed, total } = e.payload;
@@ -269,7 +272,7 @@ export function AiSetup({ status, onChange, compact }: { status: AiStatus | null
       setPull({ pct, label });
     });
     try {
-      await ai.pull(status!.recModel);
+      await ai.pull(model);
       onChange(await ai.status());
     } catch (e) {
       setErr(String(e));
@@ -282,12 +285,14 @@ export function AiSetup({ status, onChange, compact }: { status: AiStatus | null
   const noModel = status.ok && status.models.length === 0;
   const tag = (m: string) => (m.includes(":") ? m : m + ":latest");
   const missingRec = status.ok && !status.models.some((m) => tag(m) === tag(status.recModel));
-  if (status.ok && !noModel && (compact || !missingRec)) return null;
+  const hasPremium = status.models.some((m) => tag(m) === tag(PREMIUM.model));
+  const offerPremium = !compact && status.ok && !noModel && !missingRec && !hasPremium && status.ramGb >= 15;
+  if (status.ok && !noModel && (compact || !missingRec) && !offerPremium) return null;
   const light = status.recModel.includes("1.7b");
   const ram = status.ramGb > 0 ? `${Math.round(status.ramGb)} Go de mémoire` : "ton PC";
   const why = light
-    ? `Version légère, adaptée à ${ram} : rapide même sans carte graphique.`
-    : `Version complète, la meilleure en français pour ${ram}.`;
+    ? `Version légère pour ${ram} : moins précise, mais elle tient dans peu de mémoire.`
+    : `Bonne en français et rapide, même sans carte graphique (quelques secondes par action).`;
   const size = status.recSizeGb.toLocaleString("fr-FR");
 
   return (
@@ -303,6 +308,19 @@ export function AiSetup({ status, onChange, compact }: { status: AiStatus | null
           <button className="ai-link" onClick={() => openUrl("https://ollama.com/download")}>Télécharger Ollama</button>
           <span className="ai-note">En attendant, le correcteur de Windows souligne les fautes en rouge : clic droit sur un mot pour le corriger.</span>
         </>
+      ) : offerPremium ? (
+        <>
+          <b>Option : {PREMIUM.label} (Mistral AI)</b>
+          <span>Rédaction plus soignée (typographie, résumés plus complets), mais environ 2 fois plus lent. Pour les PC avec 16 Go de mémoire ou plus. {PREMIUM.size} Go.</span>
+          {pull ? (
+            <div className="ai-pull">
+              <div className="ai-bar"><i style={{ width: `${pull.pct}%` }} /></div>
+              <span>{pull.label}</span>
+            </div>
+          ) : (
+            <button className="pill" style={{ alignSelf: "flex-start" }} onClick={() => install(PREMIUM.model)}>Installer {PREMIUM.label}</button>
+          )}
+        </>
       ) : (
         <>
           <b>{noModel ? "Il manque le modèle d'IA" : `Modèle conseillé pour ce PC : ${status.recLabel}`}</b>
@@ -313,7 +331,7 @@ export function AiSetup({ status, onChange, compact }: { status: AiStatus | null
               <span>{pull.label}</span>
             </div>
           ) : (
-            <button className="ai-link" onClick={install}>Installer {status.recLabel} ({size} Go)</button>
+            <button className="ai-link" onClick={() => install(status.recModel)}>Installer {status.recLabel} ({size} Go)</button>
           )}
         </>
       )}

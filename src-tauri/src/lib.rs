@@ -837,7 +837,8 @@ fn fx_enabled() -> bool {
 
 // ---------- IA locale (Ollama) ----------
 
-/// Modèle standard (PC avec 16 Go de RAM ou plus) et modèle léger (PC plus modestes).
+/// Modèle par défaut (bon en français, ~7 s par action même sans carte graphique) et repli pour les PC à très peu de mémoire.
+/// Testé : Qwen 3 1.7B fait trop d'erreurs en français, on ne le garde qu'en dernier recours.
 const AI_STANDARD: (&str, &str, f32) = ("qwen3:4b-instruct", "Qwen 3 4B", 2.5);
 const AI_LIGHT: (&str, &str, f32) = ("qwen3:1.7b", "Qwen 3 1.7B", 1.4);
 
@@ -857,7 +858,7 @@ fn total_ram_gb() -> f32 {
 fn recommended() -> (&'static str, &'static str, f32) {
     let ram = total_ram_gb();
     // 0 = inconnu : on reste sur le modèle standard
-    if ram > 0.0 && ram < 15.0 { AI_LIGHT } else { AI_STANDARD }
+    if ram > 0.0 && ram < 6.0 { AI_LIGHT } else { AI_STANDARD }
 }
 
 fn ai_base(st: &S) -> (String, String) {
