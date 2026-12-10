@@ -157,10 +157,16 @@ export default function NoteView({ id }: { id: string }) {
       const n = await api.note(id);
       if (n) setNote((o) => (o ? { ...o, reminder: n.reminder, color: n.color, pinned: n.pinned, group: n.group, project: n.project } : n));
     });
+    const un3 = listen("note-remote", async () => {
+      const n = await api.note(id);
+      if (!n) return;
+      if (!editor.isFocused) editor.commands.setContent(n.content, false);
+      setNote((o) => (o ? { ...o, content: n.content, text: n.text, reminder: n.reminder, color: n.color, tags: n.tags, project: n.project, updated: n.updated } : n));
+    });
     const un2 = listen<boolean>("collapse-all", (e) => {
       if (noteRef.current && noteRef.current.collapsed !== e.payload) toggleCollapse();
     });
-    return () => { un.then((f) => f()); un2.then((f) => f()); };
+    return () => { un.then((f) => f()); un2.then((f) => f()); un3.then((f) => f()); };
   }, [editor]);
 
   // remember geometry
@@ -170,6 +176,11 @@ export default function NoteView({ id }: { id: string }) {
       const p = (await win.outerPosition()).toLogical(sf);
       const s = (await win.innerSize()).toLogical(sf);
       const g: Partial<Note> = { x: Math.round(p.x), y: Math.round(p.y), w: Math.round(s.width) };
+      if (noteRef.current?.collapsed && s.height > BAR + 40) {
+        // note repliée qu'on agrandit à la main : on la déplie pour montrer son contenu
+        g.collapsed = false;
+        noteRef.current = { ...noteRef.current, collapsed: false };
+      }
       if (!noteRef.current?.collapsed && s.height > BAR + 10) g.h = Math.round(s.height);
       setNote((n) => (n ? { ...n, ...g } : n));
       queue(g, 600);
@@ -222,7 +233,7 @@ export default function NoteView({ id }: { id: string }) {
 
   return (
     <div className={`note ${note.collapsed ? "collapsed" : ""} ${menu ? "menu-open" : ""} ${note.ghost ? "ghost" : ""} ${note.group ? "grouped" : ""} ${pulse ? "snap-pulse" : ""} ${closing ? "closing" : ""}`}
-      data-color={note.color} style={note.group ? ({ "--g": groupColor(note.group) } as React.CSSProperties) : undefined}>
+      data-color={note.color} style={note.group ? ({ "--g": projs.find((p) => p.id === note.project)?.color || groupColor(note.group) } as React.CSSProperties) : undefined}>
       {burst > 0 && <div key={burst} className="done-sweep" aria-hidden />}
       <header className="bar" onMouseDown={onBarDown}>
         <div className="bar-left">

@@ -3,7 +3,7 @@ import { getCurrentWindow, LogicalSize, PhysicalPosition } from "@tauri-apps/api
 import { listen, emit } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { Plus, LayoutGrid, Eye, EyeOff, Search, Lightbulb, X, Map as MapIcon } from "lucide-react";
-import Mascot, { Mood, TIPS } from "./Mascot";
+import Mascot, { Mood, TIPS, useAvatar } from "./Mascot";
 import { api, setPlumo, Note } from "./api";
 
 // Compact window = Plumo alone; open window = Plumo + its menu.
@@ -93,6 +93,7 @@ export default function PlumoDesk() {
     return () => { blur.then((f) => f()); window.removeEventListener("keydown", key); };
   }, [open]);
 
+  const { name } = useAvatar();
   const act = (f: () => unknown) => () => { f(); toggle(false); };
 
   return (
@@ -100,7 +101,7 @@ export default function PlumoDesk() {
       {open && (
         <div className="pd-menu">
           <div className="pd-head">
-            <b>Salut !</b>
+            <b>Salut, c'est {name} !</b>
             <span>{todo > 0 ? `${todo} tâche${todo > 1 ? "s" : ""} à faire` : "Tout est à jour"}</span>
           </div>
           {tip ? (
@@ -115,7 +116,7 @@ export default function PlumoDesk() {
           <button onClick={() => setTip(TIPS[Math.floor(Math.random() * TIPS.length)])}><Lightbulb size={15} /> Une astuce</button>
           <button onClick={act(async () => { await api.hub(); setTimeout(() => emit("show-tour"), 700); })}><MapIcon size={15} /> Visite guidée</button>
           <div className="pd-sep" />
-          <button className="pd-quiet" onClick={() => setPlumo(false)}><X size={15} /> Ranger Plumo</button>
+          <button className="pd-quiet" onClick={() => setPlumo(false)}><X size={15} /> Ranger {name}</button>
           <span className="pd-hint">Réactivable depuis l'icône Plume de la barre des tâches.</span>
         </div>
       )}
@@ -128,7 +129,7 @@ export default function PlumoDesk() {
           if (Math.abs(e.screenX - d.x) + Math.abs(e.screenY - d.y) > 4) { d.dragged = true; win.startDragging(); }
         }}
         onMouseUp={() => { setTimeout(() => { down.current = null; }, 0); }}
-        title="Plumo — clique pour le menu, glisse pour le déplacer">
+        title={`${name} — clique pour le menu, glisse pour le déplacer`}>
         <Mascot mood={mood} size={70} onPoke={() => { if (!down.current?.dragged) toggle(!open); }} />
         {todo > 0 && !open && <span className="pd-badge">{todo}</span>}
       </div>

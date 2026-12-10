@@ -626,3 +626,24 @@ section + section .grp-label { margin-top: 10px; }
 @keyframes ta-out { 0%, 30% { opacity: 1; } 45%, 100% { opacity: 0; font-size: 0; } }
 @keyframes ta-in { 0%, 40% { opacity: 0; font-size: 0; } 55%, 100% { opacity: 1; } }
 .ta-safe { color: var(--accent); animation: ta-bob 2.8s ease-in-out infinite; }
+
+/* ---------- v1.11 : synchronisation ---------- */
+.sync-ok { color: #2f9e6a; font-weight: 600; }
+.sync-bad { color: #d9534f; font-weight: 600; }
+
+/* ---------- v1.11 : choix du compagnon ---------- */
+.avatar-pick { display: flex; gap: 18px; align-items: center; padding: 14px 16px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.av-preview { flex: none; width: 104px; height: 104px; display: grid; place-items: center; border-radius: 18px; background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.av-opts { flex: 1; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.av-title { font-weight: 600; }
+.av-kinds { display: flex; gap: 6px; flex-wrap: wrap; }
+.av-kind { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 8px 5px; border-radius: 10px; border: 1px solid transparent; background: color-mix(in srgb, var(--ink) 4%, transparent); font-size: 11.5px; color: var(--ink-2); transition: transform .15s, border-color .15s; }
+.av-kind:hover { transform: translateY(-2px); }
+.av-kind.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--ink); }
+.av-hues { display: flex; gap: 8px; }
+.av-hue { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; box-shadow: 0 0 0 1px var(--line); transition: transform .15s; }
+.av-hue:hover { transform: scale(1.12); }
+.av-hue.on { border-color: var(--panel); box-shadow: 0 0 0 2px var(--accent); }
+.av-name { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-2); }
+.av-name input { width: 160px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg, transparent); color: var(--ink); font: inherit; }
+.av-name input:focus { outline: none; border-color: var(--accent); }

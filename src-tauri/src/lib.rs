@@ -1,3 +1,4 @@
+mod sync;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -188,11 +189,15 @@ pub struct Settings {
     pub tour_done: bool,
     pub plumo_x: f64,
     pub plumo_y: f64,
+    pub sync_dir: String,
+    pub avatar: String,
+    pub avatar_color: String,
+    pub avatar_name: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { initialized: false, theme: "system".into(), default_color: "paper".into(), font_size: 15, ai_url: String::new(), ai_model: String::new(), show_plumo: true, magnets: true, tour_done: false, plumo_x: -1.0, plumo_y: -1.0 }
+        Settings { initialized: false, theme: "system".into(), default_color: "paper".into(), font_size: 15, ai_url: String::new(), ai_model: String::new(), show_plumo: true, magnets: true, tour_done: false, plumo_x: -1.0, plumo_y: -1.0, sync_dir: String::new(), avatar: "plumo".into(), avatar_color: "violet".into(), avatar_name: String::new() }
     }
 }
 
@@ -210,12 +215,14 @@ struct Db {
     notes: Vec<Note>,
     projects: Vec<Project>,
     settings: Settings,
+    deleted: Vec<sync::Tomb>,
 }
 
 pub struct Store {
     dir: PathBuf,
     db: Mutex<Db>,
     last_closed: Mutex<Option<String>>,
+    dirty: AtomicBool,
 }
 
 impl Store {
@@ -234,9 +241,10 @@ impl Store {
             n.color = migrate_color(&n.color);
         }
         db.settings.default_color = migrate_color(&db.settings.default_color);
-        Store { dir, db: Mutex::new(db), last_closed: Mutex::new(None) }
+        Store { dir, db: Mutex::new(db), last_closed: Mutex::new(None), dirty: AtomicBool::new(false) }
     }
     fn persist(&self, db: &Db) {
+        self.dirty.store(true, Ordering::SeqCst);
         let tmp = self.dir.join("notes.json.tmp");
         if let Ok(s) = serde_json::to_string_pretty(db) {
             if fs::write(&tmp, s).is_ok() {
@@ -444,7 +452,7 @@ fn update_note(app: AppHandle, st: S, id: String, patch: Value) -> Result<(), St
             }
         }
         let mut n: Note = serde_json::from_value(v).map_err(|e| e.to_string())?;
-        if patch.get("content").is_some() {
+        if ["content", "color", "tags", "reminder", "project"].iter().any(|k| patch.get(*k).is_some()) {
             n.updated = now();
         }
         db.notes[i] = n;
@@ -488,6 +496,7 @@ async fn set_note_state(app: AppHandle, id: String, open: Option<bool>, archived
         }
         if let Some(v) = archived { n.archived = v; }
         if let Some(v) = trashed { n.trashed = v; }
+        if archived.is_some() || trashed.is_some() { n.updated = now(); }
         if n.archived || n.trashed { n.open = false; }
         let c = n.clone();
         st.persist(&db);
@@ -506,6 +515,7 @@ async fn delete_note(app: AppHandle, id: String) {
     {
         let st = app.state::<Store>();
         let mut db = st.db.lock().unwrap();
+        sync::tomb(&mut db, &id);
         db.notes.retain(|n| n.id != id);
         st.persist(&db);
     }
@@ -518,6 +528,8 @@ async fn delete_note(app: AppHandle, id: String) {
 #[tauri::command]
 fn empty_trash(app: AppHandle, st: S) {
     let mut db = st.db.lock().unwrap();
+    let dead: Vec<String> = db.notes.iter().filter(|n| n.trashed).map(|n| n.id.clone()).collect();
+    for id in dead { sync::tomb(&mut db, &id); }
     db.notes.retain(|n| !n.trashed);
     st.persist(&db);
     let _ = app.emit("notes-changed", ());
@@ -678,10 +690,10 @@ async fn snap_note(app: AppHandle, id: String) {
     let Some(w) = app.get_webview_window(&label) else { return };
     let (Ok(p), Ok(s)) = (w.outer_position(), w.outer_size()) else { return };
     let sf = w.scale_factor().unwrap_or(1.0);
-    let (t, gap) = ((24.0 * sf) as i32, (10.0 * sf) as i32);
+    let (t, gap, align) = ((32.0 * sf) as i32, (10.0 * sf) as i32, (90.0 * sf) as i32);
     let me = (p.x, p.y, s.width as i32, s.height as i32);
     let mine = group_members(&app, &id);
-    let mut best: Option<(i32, i32, i32, String)> = None;
+    let mut best: Option<(i32, i32, i32, String, (i32, i32, i32, i32))> = None;
     for (l, ow) in app.webview_windows() {
         if !l.starts_with("note-") || l == label || mine.contains(&l) || !ow.is_visible().unwrap_or(false) {
             continue;
@@ -706,12 +718,12 @@ async fn snap_note(app: AppHandle, id: String) {
             }
             // also line the edges up when they are close
             let (mut ax, mut ay) = (dx, dy);
-            if dy == 0 && (o.1 - me.1).abs() <= t { ay = o.1 - me.1; }
-            if dx == 0 && (o.0 - me.0).abs() <= t { ax = o.0 - me.0; }
-            best = Some((d, ax, ay, l[5..].to_string()));
+            if dy == 0 && (o.1 - me.1).abs() <= align { ay = o.1 - me.1; }
+            if dx == 0 && (o.0 - me.0).abs() <= align { ax = o.0 - me.0; }
+            best = Some((d, ax, ay, l[5..].to_string(), o));
         }
     }
-    let Some((_, dx, dy, other)) = best else { return };
+    let Some((_, dx, dy, other, o)) = best else { return };
     {
         let st = app.state::<Store>();
         let mut db = st.db.lock().unwrap();
@@ -728,6 +740,17 @@ async fn snap_note(app: AppHandle, id: String) {
     if dx != 0 || dy != 0 {
         // not registered as "expected": the group follows through on_moved
         let _ = w.set_position(tauri::PhysicalPosition::new(me.0 + dx, me.1 + dy));
+    }
+    // Côte à côte : même hauteur. L'une sous l'autre : même largeur. (Sauf notes repliées.)
+    let tall = (80.0 * sf) as i32;
+    if me.3 > tall && o.3 > tall {
+        let side = me.1 + dy == o.1;
+        let stack = me.0 + dx == o.0;
+        if side && me.3 != o.3 {
+            let _ = w.set_size(tauri::PhysicalSize::new(me.2 as u32, o.3 as u32));
+        } else if stack && !side && me.2 != o.2 {
+            let _ = w.set_size(tauri::PhysicalSize::new(o.2 as u32, me.3 as u32));
+        }
     }
     let _ = app.emit("note-external", ());
     let _ = app.emit("snapped", vec![id, other]);
@@ -760,6 +783,7 @@ fn save_project(app: AppHandle, st: S, project: Project) -> Project {
 fn delete_project(app: AppHandle, st: S, id: String) {
     {
         let mut db = st.db.lock().unwrap();
+        sync::tomb(&mut db, &format!("p:{id}"));
         db.projects.retain(|p| p.id != id);
         for n in db.notes.iter_mut().filter(|n| n.project.as_deref() == Some(id.as_str())) {
             n.project = None;
@@ -1464,6 +1488,7 @@ pub fn run() {
             app.manage(PendingUpdate::default());
             app.manage(MotionState::default());
             app.manage(Store::load(dir));
+            app.manage(sync::SyncState::default());
             build_tray(&h)?;
             let gs = h.global_shortcut();
             let _ = gs.register(Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyN));
@@ -1505,6 +1530,7 @@ pub fn run() {
                     std::thread::sleep(Duration::from_secs(6 * 3600));
                 }
             });
+            sync::sync_loop(h.clone());
             reminder_loop(h);
             Ok(())
         })
@@ -1519,7 +1545,7 @@ pub fn run() {
             get_autostart, set_autostart, fx_enabled, data_dir, check_update, pending_update, install_update,
             reopen_last, duplicate_note, arrange_notes, snap_note, unlink_note,
             get_projects, save_project, delete_project, focus_project,
-            ai_status, ai_warmup, ai_run, ai_pull, ai_install,
+            ai_status, ai_warmup, ai_run, ai_pull, ai_install, sync::sync_info, sync::set_sync_dir,
             list_backups, export_notes, import_notes, restore_backup, backup_now, set_plumo, unlink_group
         ])
         .build(tauri::generate_context!())

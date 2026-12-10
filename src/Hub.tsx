@@ -6,17 +6,17 @@ import {
   ArchiveRestore, RotateCcw, Eye, EyeOff, Keyboard, FolderOpen, ArrowUpDown,
 } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
-import { RefreshCw, LayoutGrid } from "lucide-react";
+import { RefreshCw, LayoutGrid, Square, Copy } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { api, COLORS, Note, Settings, norm, ago, fmtDate, updates, projects as projApi, Project, PROJECT_COLORS, ai, AiStatus, backups, BackupInfo, setPlumo } from "./api";
+import { api, COLORS, Note, Settings, norm, ago, fmtDate, updates, projects as projApi, Project, PROJECT_COLORS, ai, AiStatus, backups, BackupInfo, setPlumo, sync, SyncInfo } from "./api";
 import { emit } from "@tauri-apps/api/event";
 import { FolderKanban, Monitor } from "lucide-react";
 import { PlumoIcon, AiSetup } from "./Ai";
 import { Pick, PickOption } from "./Pick";
 import { save as saveDialog, open as openDialog, ask } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Download, Upload, Save } from "lucide-react";
-import Mascot, { Mood } from "./Mascot";
+import { Download, Upload, Save, Cloud, CloudOff } from "lucide-react";
+import Mascot, { Mood, AvatarArt, KINDS, HUES, Kind } from "./Mascot";
 import Tour from "./Tour";
 
 const openTasks = (n: Note) => (n.content.match(/data-checked="false"/g) ?? []).length;
@@ -106,8 +106,16 @@ export default function Hub() {
   }, [q, list, proj]);
 
   const drag = (e: React.MouseEvent) => {
-    if (e.button === 0 && !(e.target as HTMLElement).closest("button, input")) win.startDragging();
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button, input")) return;
+    if (e.detail === 2) win.toggleMaximize();
+    else win.startDragging();
   };
+  const [maxed, setMaxed] = useState(false);
+  useEffect(() => {
+    win.isMaximized().then(setMaxed);
+    const u = win.onResized(() => win.isMaximized().then(setMaxed));
+    return () => { u.then((f) => f()); };
+  }, []);
 
   return (
     <div className="hub">
@@ -122,6 +130,7 @@ export default function Hub() {
         <div className="win-btns">
           <button className="primary" onClick={newNote}><Plus size={15} /> Nouvelle note</button>
           <button className="ib" title="Réduire" onClick={() => win.minimize()}><Minus size={15} /></button>
+          <button className="ib" title={maxed ? "Restaurer" : "Agrandir"} onClick={() => win.toggleMaximize()}>{maxed ? <Copy size={13} /> : <Square size={13} />}</button>
           <button className="ib danger" title="Fermer" onClick={() => win.hide()}><X size={15} /></button>
         </div>
       </header>
@@ -344,6 +353,39 @@ function Empty({ tab, q }: { tab: Tab; q: string }) {
   return <div className="empty"><div className="empty-art" /><h3>{t}</h3><p>{s}</p></div>;
 }
 
+
+function AvatarPicker({ s, up }: { s: Settings; up: (p: Partial<Settings>) => void }) {
+  const kind = (KINDS.some((k) => k.id === s.avatar) ? s.avatar : "plumo") as Kind;
+  const hue = s.avatarColor && HUES[s.avatarColor] ? s.avatarColor : "violet";
+  const [name, setName] = useState(s.avatarName || "");
+  const saveName = () => { if ((s.avatarName || "") !== name.trim()) up({ avatarName: name.trim() }); };
+  const shown = name.trim() || "Plumo";
+  return (
+    <div className="avatar-pick">
+      <div className="av-preview"><AvatarArt mood="happy" size={84} avatar={{ kind, hue, name: shown }} /></div>
+      <div className="av-opts">
+        <div className="av-title">Ton compagnon <span className="muted small">· visible sur le bureau, dans le hub et la visite guidée</span></div>
+        <div className="av-kinds">
+          {KINDS.map((k) => (
+            <button key={k.id} className={`av-kind ${k.id === kind ? "on" : ""}`} title={k.label} onClick={() => up({ avatar: k.id })}>
+              <AvatarArt size={40} avatar={{ kind: k.id, hue, name: shown }} />
+              <span>{k.label}</span>
+            </button>
+          ))}
+        </div>
+        <div className="av-hues">
+          {Object.entries(HUES).map(([id, h]) => (
+            <button key={id} className={`av-hue ${id === hue ? "on" : ""}`} title={h.label} style={{ background: `linear-gradient(135deg, ${h.c[0]}, ${h.c[1]})` }} onClick={() => up({ avatarColor: id })} />
+          ))}
+        </div>
+        <label className="av-name">
+          <span>Son prénom</span>
+          <input value={name} maxLength={18} placeholder="Plumo" onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+        </label>
+      </div>
+    </div>
+  );
+}
 function SettingsPane() {
   const [s, setS] = useState<Settings | null>(null);
   const [auto, setAuto] = useState(false);
@@ -360,7 +402,8 @@ function SettingsPane() {
       <Row title="Visite guidée" sub="Les bases de Plume en 7 petites étapes.">
         <button className="pill" onClick={() => emit("show-tour")}>Revoir le tuto</button>
       </Row>
-      <Row title="Plumo sur le bureau" sub="La mascotte reste près de tes notes : nouvelle note, recherche, rangement en un clic.">
+      <AvatarPicker s={s} up={up} />
+      <Row title={`${s.avatarName?.trim() || "Plumo"} sur le bureau`} sub="Ton compagnon reste près de tes notes : nouvelle note, recherche, rangement en un clic.">
         <button className={`switch ${s.showPlumo !== false ? "on" : ""}`} onClick={() => { const on = s.showPlumo === false; setS({ ...s, showPlumo: on }); setPlumo(on); }}><span /></button>
       </Row>
       <Row title="Aimanter les notes" sub="Deux notes rapprochées s'accrochent et bougent ensemble. Désactiver sépare toutes les notes aimantées.">
@@ -391,6 +434,8 @@ function SettingsPane() {
           ["Ctrl+Maj+D", "Épingler au premier plan"], ["Double-clic barre", "Replier la note"], ["Ctrl+1", "Case à cocher"], ["Ctrl+T", "Titre"], ["Ctrl+Maj+T", "Rouvrir la dernière note fermée"], ["Ctrl+Maj+↑ / ↓", "Tout replier / déplier"], ["Ctrl+clic", "Ouvrir un lien"], ["[ ]  ·  #  ·  -", "Checklist · titre · liste"]]
           .map(([k, d]) => <div key={k} className="sc"><kbd>{k}</kbd><span>{d}</span></div>)}
       </div>
+      <div className="side-label"><Cloud size={13} /> Synchroniser entre plusieurs PC</div>
+      <SyncPane />
       <div className="side-label"><FolderOpen size={13} /> Sauvegarde de mes notes</div>
       <BackupPane dir={dir} />
       <div className="side-label"><RefreshCw size={13} /> Mises à jour</div>
@@ -401,6 +446,59 @@ function SettingsPane() {
 
 
 
+
+function SyncPane() {
+  const [info, setInfo] = useState<SyncInfo | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    const load = () => sync.info().then(setInfo);
+    load();
+    const t = setInterval(load, 5000);
+    const u = listen("sync-changed", load);
+    return () => { clearInterval(t); u.then((f) => f()); };
+  }, []);
+  const use = async (dir: string) => {
+    setBusy(true); setErr(null);
+    try { setInfo(await sync.setDir(dir)); } catch (e) { setErr(String(e)); } finally { setBusy(false); }
+  };
+  const choose = async () => {
+    const d = await openDialog({ title: "Dossier partagé pour Plume (OneDrive, Dropbox…)", directory: true, multiple: false, defaultPath: info?.onedrive || undefined });
+    if (d && !Array.isArray(d)) use(d);
+  };
+  if (!info) return null;
+  const sep = (p: string) => (p.endsWith("\\") ? p : p + "\\");
+  const odPlume = info.onedrive ? sep(info.onedrive) + "Plume" : null;
+  const shown = info.onedrive && info.dir.startsWith(info.onedrive) ? "OneDrive" + info.dir.slice(info.onedrive.length) : info.dir;
+
+  return (
+    <div className="backup">
+      {info.dir ? (
+        <>
+          <p className="muted small">
+            <b className={info.error ? "sync-bad" : "sync-ok"}>{info.error ? "Synchronisation en pause" : "Synchronisation active"}</b>
+            {" · "}dossier <code>{shown}</code>
+            {info.error ? <> · {info.error}</> : info.last ? <> · dernière mise à jour {ago(info.last)}</> : null}
+          </p>
+          <p className="muted small">Sur ton autre PC : installe Plume, puis choisis le même dossier ici. Les notes se mettent à jour toutes seules en quelques secondes ; la place des notes sur l'écran reste propre à chaque PC.</p>
+          <div className="backup-acts">
+            <button className="pill" disabled={busy} onClick={choose}><FolderOpen size={13} /> Changer de dossier…</button>
+            <button className="pill" disabled={busy} onClick={() => use("")}><CloudOff size={13} /> Arrêter la synchronisation</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="muted small">Retrouve les mêmes notes sur ton PC du bureau et ton PC portable. Plume range une copie dans ton OneDrive (ou tout autre dossier partagé) et la tient à jour : rien ne passe par un serveur à nous.</p>
+          <div className="backup-acts">
+            {odPlume && <button className="pill primary" disabled={busy} onClick={() => use(odPlume)}><Cloud size={13} /> Synchroniser avec OneDrive</button>}
+            <button className={odPlume ? "pill" : "pill primary"} disabled={busy} onClick={choose}><FolderOpen size={13} /> {odPlume ? "Autre dossier…" : "Choisir un dossier partagé…"}</button>
+          </div>
+        </>
+      )}
+      {err && <p className="small sync-bad">{err}</p>}
+    </div>
+  );
+}
 function BackupPane({ dir }: { dir: string }) {
   const [list, setList] = useState<BackupInfo[]>([]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);

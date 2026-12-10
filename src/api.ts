@@ -6,7 +6,7 @@ export type Note = {
   pinned: boolean; collapsed: boolean; ghost: boolean; group: string | null; project: string | null; open: boolean; archived: boolean; trashed: boolean;
   tags: string[]; reminder: number | null; created: number; updated: number;
 };
-export type Settings = { initialized: boolean; theme: "system" | "light" | "dark"; defaultColor: string; fontSize: number; aiUrl?: string; aiModel?: string; showPlumo?: boolean; magnets?: boolean; tourDone?: boolean; plumoX?: number; plumoY?: number };
+export type Settings = { initialized: boolean; theme: "system" | "light" | "dark"; defaultColor: string; fontSize: number; aiUrl?: string; aiModel?: string; showPlumo?: boolean; magnets?: boolean; tourDone?: boolean; plumoX?: number; plumoY?: number; syncDir?: string; avatar?: string; avatarColor?: string; avatarName?: string };
 
 export const api = {
   notes: () => invoke<Note[]>("get_notes"),
@@ -99,3 +99,9 @@ export const backups = {
   now: () => invoke<string>("backup_now"),
 };
 export const setPlumo = (on: boolean) => invoke("set_plumo", { on });
+
+export type SyncInfo = { dir: string; onedrive: string | null; last: number; error: string | null };
+export const sync = {
+  info: () => invoke<SyncInfo>("sync_info"),
+  setDir: (dir: string) => invoke<SyncInfo>("set_sync_dir", { dir }),
+};
