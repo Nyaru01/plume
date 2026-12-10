@@ -6,7 +6,7 @@ export type Note = {
   pinned: boolean; collapsed: boolean; ghost: boolean; group: string | null; project: string | null; open: boolean; archived: boolean; trashed: boolean;
   tags: string[]; reminder: number | null; created: number; updated: number;
 };
-export type Settings = { initialized: boolean; theme: "system" | "light" | "dark"; defaultColor: string; fontSize: number; aiUrl?: string; aiModel?: string; showPlumo?: boolean; plumoX?: number; plumoY?: number };
+export type Settings = { initialized: boolean; theme: "system" | "light" | "dark"; defaultColor: string; fontSize: number; aiUrl?: string; aiModel?: string; showPlumo?: boolean; magnets?: boolean; plumoX?: number; plumoY?: number };
 
 export const api = {
   notes: () => invoke<Note[]>("get_notes"),

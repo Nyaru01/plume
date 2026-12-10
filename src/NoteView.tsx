@@ -228,9 +228,12 @@ export default function NoteView({ id }: { id: string }) {
         <div className="bar-left">
           {note.pinned ? <Pin size={13} className="pin-ind" /> : <span className="dot" style={project ? { background: project.color, opacity: 1 } : undefined} title={project?.name} />}
           {note.group && (
-            <button className="linked" title="Aimantée : bouge avec ses voisines. Clique pour détacher." onClick={() => invoke("unlink_note", { id })}>
-              <Magnet size={12} className="ico-on" /><Unlink size={12} className="ico-off" />
-            </button>
+            <span className="linked-wrap">
+              <button className="linked" title="Aimantée : bouge avec ses voisines" onClick={() => invoke("unlink_note", { id })}>
+                <Magnet size={12} className="ico-on" /><Unlink size={12} className="ico-off" /><span className="linked-txt">Détacher</span>
+              </button>
+              <button className="linked-all" title="Séparer toutes les notes de ce groupe" onClick={() => invoke("unlink_group", { id })}>Tout séparer</button>
+            </span>
           )}
           {stats.total > 0 && <Progress {...stats} burst={burst} />}
           <span className="bar-date">{ago(note.updated)}</span>
@@ -380,6 +383,7 @@ function NoteMenu({ note, patch, onClose, id, editor, hasChecked, projs }: { not
         </div>
         <div className="sep" />
         {note.group && <button className="mi" onClick={() => { invoke("unlink_note", { id }); onClose(); }}><Unlink size={14} /> Détacher des notes aimantées</button>}
+        {note.group && <button className="mi" onClick={() => { invoke("unlink_group", { id }); onClose(); }}><Unlink size={14} /> Séparer tout le groupe</button>}
         <button className="mi" onClick={() => patch({ ghost: !note.ghost })}>
           <Ghost size={14} /> Mode fantôme <span className={`switch sm ${note.ghost ? "on" : ""}`}><span /></span>
         </button>

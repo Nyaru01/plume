@@ -184,13 +184,14 @@ pub struct Settings {
     pub ai_url: String,
     pub ai_model: String,
     pub show_plumo: bool,
+    pub magnets: bool,
     pub plumo_x: f64,
     pub plumo_y: f64,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { initialized: false, theme: "system".into(), default_color: "paper".into(), font_size: 15, ai_url: String::new(), ai_model: String::new(), show_plumo: true, plumo_x: -1.0, plumo_y: -1.0 }
+        Settings { initialized: false, theme: "system".into(), default_color: "paper".into(), font_size: 15, ai_url: String::new(), ai_model: String::new(), show_plumo: true, magnets: true, plumo_x: -1.0, plumo_y: -1.0 }
     }
 }
 
@@ -666,6 +667,9 @@ fn on_moved(app: &AppHandle, label: &str, x: i32, y: i32) {
 /// After a drag: snap to the nearest neighbouring note edge and join its magnet group.
 #[tauri::command]
 async fn snap_note(app: AppHandle, id: String) {
+    if !app.state::<Store>().db.lock().unwrap().settings.magnets {
+        return;
+    }
     let label = format!("note-{id}");
     if !app.state::<MotionState>().0.lock().unwrap().user_moved.remove(&label) {
         return;
@@ -797,6 +801,18 @@ fn unlink_note(app: AppHandle, st: S, id: String) {
     let _ = app.emit("note-external", ());
 }
 
+
+/// Sépare toutes les notes du groupe de cette note.
+#[tauri::command]
+fn unlink_group(app: AppHandle, st: S, id: String) {
+    let mut db = st.db.lock().unwrap();
+    let Some(g) = db.notes.iter().find(|n| n.id == id).and_then(|n| n.group.clone()) else { return };
+    for n in db.notes.iter_mut().filter(|n| n.group.as_deref() == Some(g.as_str())) {
+        n.group = None;
+    }
+    st.persist(&db);
+    let _ = app.emit("note-external", ());
+}
 #[tauri::command]
 async fn arrange_notes(app: AppHandle) {
     arrange(&app);
@@ -818,8 +834,14 @@ fn set_settings(app: AppHandle, st: S, patch: Value) -> Result<(), String> {
             }
         }
         db.settings = serde_json::from_value(v).map_err(|e| e.to_string())?;
+        if !db.settings.magnets {
+            for n in db.notes.iter_mut() {
+                n.group = None;
+            }
+        }
         st.persist(&db);
     }
+    let _ = app.emit("note-external", ());
     let _ = app.emit("settings-changed", ());
     Ok(())
 }
@@ -1413,7 +1435,7 @@ pub fn run() {
             reopen_last, duplicate_note, arrange_notes, snap_note, unlink_note,
             get_projects, save_project, delete_project, focus_project,
             ai_status, ai_warmup, ai_run, ai_pull,
-            list_backups, export_notes, import_notes, restore_backup, backup_now, set_plumo
+            list_backups, export_notes, import_notes, restore_backup, backup_now, set_plumo, unlink_group
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de Plume")

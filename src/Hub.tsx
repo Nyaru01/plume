@@ -355,6 +355,9 @@ function SettingsPane() {
       <Row title="Plumo sur le bureau" sub="La mascotte reste près de tes notes : nouvelle note, recherche, rangement en un clic.">
         <button className={`switch ${s.showPlumo !== false ? "on" : ""}`} onClick={() => { const on = s.showPlumo === false; setS({ ...s, showPlumo: on }); setPlumo(on); }}><span /></button>
       </Row>
+      <Row title="Aimanter les notes" sub="Deux notes rapprochées s'accrochent et bougent ensemble. Désactiver sépare toutes les notes aimantées.">
+        <button className={`switch ${s.magnets !== false ? "on" : ""}`} onClick={() => up({ magnets: s.magnets === false })}><span /></button>
+      </Row>
       <Row title="Thème" sub="Suit Windows par défaut.">
         <div className="seg">
           {(["system", "light", "dark"] as const).map((t) => (
