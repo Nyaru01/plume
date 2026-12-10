@@ -23,6 +23,15 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      # Notes de version = corps du message du commit tagué (sans les lignes Co-Authored-By)
+      - id: notes
+        shell: bash
+        run: |
+          {
+            echo "body<<NOTES_EOF"
+            git log -1 --format=%b | grep -v "^Co-Authored-By" | sed "/^$/d"
+            echo "NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -31,7 +40,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Plume ${{ github.ref_name }}"
-          releaseBody: "Voir les nouveautés ci-dessous. Les utilisateurs existants reçoivent la mise à jour automatiquement."
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true

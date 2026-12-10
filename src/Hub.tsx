@@ -364,7 +364,7 @@ function AvatarPicker({ s, up }: { s: Settings; up: (p: Partial<Settings>) => vo
     <div className="avatar-pick">
       <div className="av-preview"><AvatarArt mood="happy" size={84} avatar={{ kind, hue, name: shown }} /></div>
       <div className="av-opts">
-        <div className="av-title">Ton compagnon <span className="muted small">· visible sur le bureau, dans le hub et la visite guidée</span></div>
+        <div className="muted small">Visible sur le bureau, dans le hub et la visite guidée.</div>
         <div className="av-kinds">
           {KINDS.map((k) => (
             <button key={k.id} className={`av-kind ${k.id === kind ? "on" : ""}`} title={k.label} onClick={() => up({ avatar: k.id })}>
@@ -396,50 +396,71 @@ function SettingsPane() {
   return (
     <div className="settings">
       <div className="content-head"><h1>Réglages</h1></div>
-      <Row title="Lancer au démarrage de Windows" sub="Tes notes réapparaissent à chaque ouverture de session.">
-        <button className={`switch ${auto ? "on" : ""}`} onClick={() => { api.setAutostart(!auto); setAuto(!auto); }}><span /></button>
-      </Row>
-      <Row title="Visite guidée" sub="Les bases de Plume en 7 petites étapes.">
-        <button className="pill" onClick={() => emit("show-tour")}>Revoir le tuto</button>
-      </Row>
-      <AvatarPicker s={s} up={up} />
-      <Row title={`${s.avatarName?.trim() || "Plumo"} sur le bureau`} sub="Ton compagnon reste près de tes notes : nouvelle note, recherche, rangement en un clic.">
-        <button className={`switch ${s.showPlumo !== false ? "on" : ""}`} onClick={() => { const on = s.showPlumo === false; setS({ ...s, showPlumo: on }); setPlumo(on); }}><span /></button>
-      </Row>
-      <Row title="Aimanter les notes" sub="Deux notes rapprochées s'accrochent et bougent ensemble. Désactiver sépare toutes les notes aimantées.">
-        <button className={`switch ${s.magnets !== false ? "on" : ""}`} onClick={() => up({ magnets: s.magnets === false })}><span /></button>
-      </Row>
-      <Row title="Thème" sub="Suit Windows par défaut.">
-        <div className="seg">
-          {(["system", "light", "dark"] as const).map((t) => (
-            <button key={t} className={s.theme === t ? "on" : ""} onClick={() => up({ theme: t })}>
-              {t === "system" ? "Système" : t === "light" ? "Clair" : "Sombre"}
-            </button>
-          ))}
-        </div>
-      </Row>
-      <Row title="Couleur des nouvelles notes">
-        <div className="swatches">
-          {COLORS.map((c) => <button key={c.id} title={c.name} data-color={c.id} className={`sw ${s.defaultColor === c.id ? "sel" : ""}`} onClick={() => up({ defaultColor: c.id })} />)}
-        </div>
-      </Row>
-      <Row title="Taille du texte" sub={`${s.fontSize} px`}>
-        <input type="range" min={12} max={20} value={s.fontSize} onChange={(e) => up({ fontSize: +e.target.value })} />
-      </Row>
-      <div className="side-label"><PlumoIcon size={13} /> Intelligence artificielle</div>
-      <AiRow />
-      <div className="side-label"><Keyboard size={13} /> Raccourcis</div>
-      <div className="shortcuts">
-        {[["Ctrl+Alt+N", "Nouvelle note (partout)"], ["Ctrl+Alt+K", "Ouvrir la recherche (partout)"], ["Ctrl+N", "Nouvelle note"], ["Ctrl+W", "Fermer la note"],
-          ["Ctrl+Maj+D", "Épingler au premier plan"], ["Double-clic barre", "Replier la note"], ["Ctrl+1", "Case à cocher"], ["Ctrl+T", "Titre"], ["Ctrl+Maj+T", "Rouvrir la dernière note fermée"], ["Ctrl+Maj+↑ / ↓", "Tout replier / déplier"], ["Ctrl+clic", "Ouvrir un lien"], ["[ ]  ·  #  ·  -", "Checklist · titre · liste"]]
-          .map(([k, d]) => <div key={k} className="sc"><kbd>{k}</kbd><span>{d}</span></div>)}
+      <div className="settings-grid">
+        <section className="set-sec">
+          <div className="side-label"><Cog size={13} /> Général</div>
+          <Row title="Lancer au démarrage de Windows" sub="Tes notes réapparaissent à chaque ouverture de session.">
+            <button className={`switch ${auto ? "on" : ""}`} onClick={() => { api.setAutostart(!auto); setAuto(!auto); }}><span /></button>
+          </Row>
+          <Row title="Visite guidée" sub="Les bases de Plume en 7 petites étapes.">
+            <button className="pill" onClick={() => emit("show-tour")}>Revoir le tuto</button>
+          </Row>
+          <Row title="Aimanter les notes" sub="Deux notes rapprochées s'accrochent et bougent ensemble. Désactiver sépare toutes les notes aimantées.">
+            <button className={`switch ${s.magnets !== false ? "on" : ""}`} onClick={() => up({ magnets: s.magnets === false })}><span /></button>
+          </Row>
+        </section>
+        <section className="set-sec">
+          <div className="side-label"><PlumoIcon size={13} /> Ton compagnon</div>
+          <AvatarPicker s={s} up={up} />
+          <Row title={`${s.avatarName?.trim() || "Plumo"} sur le bureau`} sub="Ton compagnon reste près de tes notes : nouvelle note, recherche, rangement en un clic.">
+            <button className={`switch ${s.showPlumo !== false ? "on" : ""}`} onClick={() => { const on = s.showPlumo === false; setS({ ...s, showPlumo: on }); setPlumo(on); }}><span /></button>
+          </Row>
+        </section>
+        <section className="set-sec">
+          <div className="side-label"><Monitor size={13} /> Apparence</div>
+          <Row title="Thème" sub="Suit Windows par défaut.">
+            <div className="seg">
+              {(["system", "light", "dark"] as const).map((t) => (
+                <button key={t} className={s.theme === t ? "on" : ""} onClick={() => up({ theme: t })}>
+                  {t === "system" ? "Système" : t === "light" ? "Clair" : "Sombre"}
+                </button>
+              ))}
+            </div>
+          </Row>
+          <Row title="Couleur des nouvelles notes">
+            <div className="swatches">
+              {COLORS.map((c) => <button key={c.id} title={c.name} data-color={c.id} className={`sw ${s.defaultColor === c.id ? "sel" : ""}`} onClick={() => up({ defaultColor: c.id })} />)}
+            </div>
+          </Row>
+          <Row title="Taille du texte" sub={`${s.fontSize} px`}>
+            <input type="range" min={12} max={20} value={s.fontSize} onChange={(e) => up({ fontSize: +e.target.value })} />
+          </Row>
+        </section>
+        <section className="set-sec">
+          <div className="side-label"><PlumoIcon size={13} /> Intelligence artificielle</div>
+          <AiRow />
+        </section>
+        <section className="set-sec">
+          <div className="side-label"><Cloud size={13} /> Synchroniser entre plusieurs PC</div>
+          <SyncPane />
+        </section>
+        <section className="set-sec">
+          <div className="side-label"><FolderOpen size={13} /> Sauvegarde de mes notes</div>
+          <BackupPane dir={dir} />
+        </section>
+        <section className="set-sec">
+          <div className="side-label"><RefreshCw size={13} /> Mises à jour</div>
+          <UpdateRow />
+        </section>
+        <section className="set-sec">
+          <div className="side-label"><Keyboard size={13} /> Raccourcis</div>
+          <div className="shortcuts">
+            {[["Ctrl+Alt+N", "Nouvelle note (partout)"], ["Ctrl+Alt+K", "Ouvrir la recherche (partout)"], ["Ctrl+N", "Nouvelle note"], ["Ctrl+W", "Fermer la note"],
+              ["Ctrl+Maj+D", "Épingler au premier plan"], ["Double-clic barre", "Replier la note"], ["Ctrl+1", "Case à cocher"], ["Ctrl+T", "Titre"], ["Ctrl+Maj+T", "Rouvrir la dernière note fermée"], ["Ctrl+Maj+↑ / ↓", "Tout replier / déplier"], ["Ctrl+clic", "Ouvrir un lien"], ["[ ]  ·  #  ·  -", "Checklist · titre · liste"]]
+              .map(([k, d]) => <div key={k} className="sc"><kbd>{k}</kbd><span>{d}</span></div>)}
+          </div>
+        </section>
       </div>
-      <div className="side-label"><Cloud size={13} /> Synchroniser entre plusieurs PC</div>
-      <SyncPane />
-      <div className="side-label"><FolderOpen size={13} /> Sauvegarde de mes notes</div>
-      <BackupPane dir={dir} />
-      <div className="side-label"><RefreshCw size={13} /> Mises à jour</div>
-      <UpdateRow />
     </div>
   );
 }
