@@ -1,0 +1,255 @@
+import { useEffect, useRef, useState } from "react";
+import { useEditor, EditorContent, Editor, Extension } from "@tiptap/react";
+import StarterKit from "@tiptap/starter-kit";
+import TaskList from "@tiptap/extension-task-list";
+import TaskItem from "@tiptap/extension-task-item";
+import Placeholder from "@tiptap/extension-placeholder";
+import Link from "@tiptap/extension-link";
+import Image from "@tiptap/extension-image";
+import Highlight from "@tiptap/extension-highlight";
+import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import {
+  Pin, PinOff, ChevronsUpDown, MoreHorizontal, X, Plus, Bold, Italic, Strikethrough, Heading2,
+  List, ListChecks, Highlighter, Bell, Archive, Trash2, Search,
+} from "lucide-react";
+import { api, COLORS, Note, tagsOf, fmtDate, ago } from "./api";
+
+const BAR = 46;
+
+export default function NoteView({ id }: { id: string }) {
+  const win = getCurrentWindow();
+  const [note, setNote] = useState<Note | null>(null);
+  const [menu, setMenu] = useState(false);
+  const noteRef = useRef<Note | null>(null);
+  noteRef.current = note;
+  const pending = useRef<Partial<Note>>({});
+  const timer = useRef<number>();
+
+  const flush = () => {
+    const p = pending.current;
+    pending.current = {};
+    if (Object.keys(p).length) api.update(id, p);
+  };
+  const queue = (p: Partial<Note>, delay = 400) => {
+    Object.assign(pending.current, p);
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(flush, delay);
+  };
+  const patch = (p: Partial<Note>) => {
+    setNote((n) => (n ? { ...n, ...p } : n));
+    queue(p, 0);
+  };
+
+  const editor = useEditor({
+    extensions: [
+      StarterKit,
+      TaskList,
+      TaskItem.configure({ nested: true }),
+      Placeholder.configure({ placeholder: "Écris quelque chose…" }),
+      Link.configure({ autolink: true, openOnClick: false }),
+      Image.configure({ allowBase64: true }),
+      Highlight,
+      Extension.create({
+        name: "quickShortcuts",
+        addKeyboardShortcuts() {
+          return {
+            "Mod-1": () => this.editor.commands.toggleTaskList(),
+            "Mod-t": () => this.editor.commands.toggleHeading({ level: 2 }),
+          };
+        },
+      }),
+    ],
+    onUpdate: ({ editor }) => {
+      const text = editor.getText({ blockSeparator: "\n" });
+      queue({ content: editor.getHTML(), text, tags: tagsOf(text) });
+    },
+    editorProps: {
+      attributes: { spellcheck: "true" },
+      handleClick: (_v, _p, e) => {
+        const a = (e.target as HTMLElement).closest("a");
+        if (a && e.ctrlKey) { openUrl(a.href); return true; }
+        return false;
+      },
+      handlePaste: (view, e) => {
+        const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
+        if (!file) return false;
+        const r = new FileReader();
+        r.onload = () => {
+          const node = view.state.schema.nodes.image.create({ src: r.result });
+          view.dispatch(view.state.tr.replaceSelectionWith(node));
+        };
+        r.readAsDataURL(file);
+        return true;
+      },
+    },
+  });
+
+  // initial load
+  useEffect(() => {
+    if (!editor) return;
+    api.note(id).then((n) => {
+      if (!n) return;
+      setNote(n);
+      editor.commands.setContent(n.content || "", false);
+      requestAnimationFrame(() => {
+        win.show();
+        if (!n.content) { win.setFocus(); editor.commands.focus("end"); }
+      });
+    });
+    const un = listen("note-external", async () => {
+      const n = await api.note(id);
+      if (n) setNote((o) => (o ? { ...o, reminder: n.reminder, color: n.color, pinned: n.pinned } : n));
+    });
+    return () => { un.then((f) => f()); };
+  }, [editor]);
+
+  // remember geometry
+  useEffect(() => {
+    const geo = async () => {
+      const sf = await win.scaleFactor();
+      const p = (await win.outerPosition()).toLogical(sf);
+      const s = (await win.innerSize()).toLogical(sf);
+      const g: Partial<Note> = { x: Math.round(p.x), y: Math.round(p.y), w: Math.round(s.width) };
+      if (!noteRef.current?.collapsed && s.height > BAR + 10) g.h = Math.round(s.height);
+      setNote((n) => (n ? { ...n, ...g } : n));
+      queue(g, 600);
+    };
+    const uns = [win.onMoved(geo), win.onResized(geo)];
+    window.addEventListener("beforeunload", flush);
+    return () => { uns.forEach((u) => u.then((f) => f())); };
+  }, []);
+
+  const toggleCollapse = async () => {
+    const n = noteRef.current!;
+    const c = !n.collapsed;
+    noteRef.current = { ...n, collapsed: c };
+    patch({ collapsed: c });
+    await win.setSize(new LogicalSize(n.w, c ? BAR : n.h));
+  };
+  const togglePin = async () => {
+    const v = !noteRef.current!.pinned;
+    await win.setAlwaysOnTop(v);
+    patch({ pinned: v });
+  };
+  const close = () => { flush(); api.setState(id, { open: false }); };
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (!e.ctrlKey) { if (e.key === "Escape") { setMenu(false); editor?.commands.blur(); } return; }
+      const key = e.key.toLowerCase();
+      if (key === "k") { e.preventDefault(); api.hub(); }
+      else if (key === "n") { e.preventDefault(); api.create(); }
+      else if (key === "w") { e.preventDefault(); close(); }
+      else if (key === "d" && e.shiftKey) { e.preventDefault(); togglePin(); }
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [editor]);
+
+  const onBarDown = (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest("button") || e.button !== 0) return;
+    if (e.detail === 2) toggleCollapse();
+    else win.startDragging();
+  };
+
+  if (!note) return <div className="note" />;
+
+  return (
+    <div className={`note ${note.collapsed ? "collapsed" : ""} ${menu ? "menu-open" : ""}`} data-color={note.color}>
+      <header className="bar" onMouseDown={onBarDown}>
+        <div className="bar-left">
+          {note.pinned ? <Pin size={13} className="pin-ind" /> : <span className="dot" />}
+          <span className="bar-date">{ago(note.updated)}</span>
+          {note.collapsed && <span className="bar-title">{note.text.split("\n").find((l) => l.trim()) || "Note"}</span>}
+        </div>
+        <div className="bar-actions">
+          <IconBtn title="Nouvelle note (Ctrl+N)" onClick={() => api.create()}><Plus size={15} /></IconBtn>
+          <IconBtn title={note.pinned ? "Ne plus garder au premier plan" : "Toujours au premier plan"} onClick={togglePin} active={note.pinned}>
+            {note.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+          </IconBtn>
+          <IconBtn title="Replier / déplier" onClick={toggleCollapse}><ChevronsUpDown size={14} /></IconBtn>
+          <IconBtn title="Options" onClick={() => setMenu((m) => !m)} active={menu}><MoreHorizontal size={15} /></IconBtn>
+          <IconBtn title="Fermer (la note reste dans le hub)" onClick={close} danger><X size={15} /></IconBtn>
+        </div>
+      </header>
+
+      {menu && <NoteMenu note={note} patch={patch} onClose={() => setMenu(false)} id={id} />}
+
+      <div className="body" onMouseDown={(e) => { if (e.target === e.currentTarget) editor?.commands.focus("end"); }}>
+        <EditorContent editor={editor} className="editor" />
+      </div>
+
+      <footer className="tools">
+        <Toolbar editor={editor} />
+        <div className="tools-right">
+          {note.reminder && (
+            <button className="chip" title="Supprimer le rappel" onClick={() => patch({ reminder: null })}>
+              <Bell size={12} /> {fmtDate(note.reminder)}
+            </button>
+          )}
+          <IconBtn title="Rechercher (Ctrl+K)" onClick={() => api.hub()}><Search size={14} /></IconBtn>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+function IconBtn(p: { title: string; onClick: () => void; children: React.ReactNode; active?: boolean; danger?: boolean }) {
+  return (
+    <button className={`ib ${p.active ? "on" : ""} ${p.danger ? "danger" : ""}`} title={p.title} onClick={p.onClick} onMouseDown={(e) => e.preventDefault()}>
+      {p.children}
+    </button>
+  );
+}
+
+function Toolbar({ editor }: { editor: Editor | null }) {
+  if (!editor) return null;
+  const c = () => editor.chain().focus();
+  const items: [string, React.ReactNode, () => void, boolean][] = [
+    ["Gras (Ctrl+B)", <Bold size={14} />, () => c().toggleBold().run(), editor.isActive("bold")],
+    ["Italique (Ctrl+I)", <Italic size={14} />, () => c().toggleItalic().run(), editor.isActive("italic")],
+    ["Barré", <Strikethrough size={14} />, () => c().toggleStrike().run(), editor.isActive("strike")],
+    ["Surligner", <Highlighter size={14} />, () => c().toggleHighlight().run(), editor.isActive("highlight")],
+    ["Titre (Ctrl+T)", <Heading2 size={14} />, () => c().toggleHeading({ level: 2 }).run(), editor.isActive("heading")],
+    ["Liste", <List size={14} />, () => c().toggleBulletList().run(), editor.isActive("bulletList")],
+    ["Case à cocher (Ctrl+1)", <ListChecks size={14} />, () => c().toggleTaskList().run(), editor.isActive("taskList")],
+  ];
+  return (
+    <div className="tools-left">
+      {items.map(([t, i, f, a]) => <IconBtn key={t} title={t} onClick={f} active={a}>{i}</IconBtn>)}
+    </div>
+  );
+}
+
+function NoteMenu({ note, patch, onClose, id }: { note: Note; patch: (p: Partial<Note>) => void; onClose: () => void; id: string }) {
+  const toLocal = (t: number) => { const d = new Date(t); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+  const setRem = (t: number | null) => { patch({ reminder: t }); };
+  const inHour = () => Date.now() + 3600_000;
+  const tomorrow9 = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d.getTime(); };
+  return (
+    <>
+      <div className="scrim" onMouseDown={onClose} />
+      <div className="menu">
+        <div className="menu-label">Couleur</div>
+        <div className="swatches">
+          {COLORS.map((c) => (
+            <button key={c.id} title={c.name} data-color={c.id} className={`sw ${note.color === c.id ? "sel" : ""}`} onClick={() => patch({ color: c.id })} />
+          ))}
+        </div>
+        <div className="menu-label">Rappel</div>
+        <div className="rem">
+          <button className="pill" onClick={() => setRem(inHour())}>Dans 1 h</button>
+          <button className="pill" onClick={() => setRem(tomorrow9())}>Demain 9 h</button>
+          {note.reminder && <button className="pill ghost" onClick={() => setRem(null)}>Retirer</button>}
+        </div>
+        <input type="datetime-local" className="dt" value={note.reminder ? toLocal(note.reminder) : ""}
+          onChange={(e) => setRem(e.target.value ? new Date(e.target.value).getTime() : null)} />
+        <div className="sep" />
+        <button className="mi" onClick={() => api.setState(id, { archived: true })}><Archive size={14} /> Archiver</button>
+        <button className="mi danger" onClick={() => api.setState(id, { trashed: true })}><Trash2 size={14} /> Mettre à la corbeille</button>
+      </div>
+    </>
+  );
+}

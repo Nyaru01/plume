@@ -1,0 +1,715 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tauri::{
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_updater::{Update, UpdaterExt};
+
+static FX: AtomicBool = AtomicBool::new(false);
+
+// ---------------- updates ----------------
+#[derive(Default)]
+struct PendingUpdate(Mutex<Option<Update>>);
+
+#[derive(Serialize, Clone)]
+struct UpdateInfo {
+    version: String,
+    current: String,
+    notes: String,
+}
+
+fn info_of(u: &Update) -> UpdateInfo {
+    UpdateInfo { version: u.version.clone(), current: u.current_version.clone(), notes: u.body.clone().unwrap_or_default() }
+}
+
+fn show_update_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("update") {
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    if let Ok(w) = WebviewWindowBuilder::new(app, "update", WebviewUrl::App("index.html".into()))
+        .title("Mise à jour de Plume")
+        .decorations(false)
+        .transparent(true)
+        .shadow(true)
+        .resizable(false)
+        .always_on_top(true)
+        .inner_size(440.0, 360.0)
+        .center()
+        .visible(false)
+        .data_directory(webview_dir(app))
+        .build()
+    {
+        apply_fx(&w);
+    }
+}
+
+async fn check_updates(app: &AppHandle) -> Result<Option<UpdateInfo>, String> {
+    let up = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    let Some(up) = up else { return Ok(None) };
+    let info = info_of(&up);
+    *app.state::<PendingUpdate>().0.lock().unwrap() = Some(up);
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || show_update_window(&h));
+    Ok(Some(info))
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
+    check_updates(&app).await
+}
+
+#[tauri::command]
+fn pending_update(st: tauri::State<PendingUpdate>) -> Option<UpdateInfo> {
+    st.0.lock().unwrap().as_ref().map(info_of)
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    let up = app.state::<PendingUpdate>().0.lock().unwrap().take().ok_or("aucune mise à jour")?;
+    let mut done: usize = 0;
+    let h = app.clone();
+    up.download_and_install(
+        move |chunk, total| {
+            done += chunk;
+            let _ = h.emit_to("update", "update-progress", (done, total));
+        },
+        || {},
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    app.restart();
+}
+
+/// Bring notes over from the "Sticky Pro" era (before the rename).
+fn import_legacy(dir: &PathBuf) {
+    if dir.join("notes.json").exists() {
+        return;
+    }
+    let mut c: Vec<PathBuf> = vec![];
+    if let Some(p) = std::env::current_exe().ok().and_then(|e| e.parent().and_then(|p| p.parent()).map(|p| p.to_path_buf())) {
+        c.push(p.join("Sticky Pro").join("data").join("notes.json"));
+    }
+    if let Ok(l) = std::env::var("LOCALAPPDATA") {
+        c.push(PathBuf::from(&l).join("Sticky Pro").join("data").join("notes.json"));
+    }
+    if let Ok(a) = std::env::var("APPDATA") {
+        c.push(PathBuf::from(a).join("com.stickypro.desktop").join("notes.json"));
+    }
+    if let Some(src) = c.into_iter().find(|p| p.exists()) {
+        let _ = fs::copy(src, dir.join("notes.json"));
+    }
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i64
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Note {
+    pub id: String,
+    pub content: String,
+    pub text: String,
+    pub color: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub pinned: bool,
+    pub collapsed: bool,
+    pub open: bool,
+    pub archived: bool,
+    pub trashed: bool,
+    pub tags: Vec<String>,
+    pub reminder: Option<i64>,
+    pub created: i64,
+    pub updated: i64,
+}
+
+impl Default for Note {
+    fn default() -> Self {
+        let t = now();
+        Note {
+            id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
+            content: String::new(),
+            text: String::new(),
+            color: "paper".into(),
+            x: 220.0,
+            y: 180.0,
+            w: 300.0,
+            h: 320.0,
+            pinned: false,
+            collapsed: false,
+            open: true,
+            archived: false,
+            trashed: false,
+            tags: vec![],
+            reminder: None,
+            created: t,
+            updated: t,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub initialized: bool,
+    pub theme: String,
+    pub default_color: String,
+    pub font_size: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { initialized: false, theme: "system".into(), default_color: "paper".into(), font_size: 15 }
+    }
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Db {
+    notes: Vec<Note>,
+    settings: Settings,
+}
+
+pub struct Store {
+    dir: PathBuf,
+    db: Mutex<Db>,
+}
+
+impl Store {
+    fn load(dir: PathBuf) -> Self {
+        let p = dir.join("notes.json");
+        let db = match fs::read_to_string(&p) {
+            Ok(s) => serde_json::from_str(&s).unwrap_or_else(|_| {
+                // never lose data: keep the unreadable file aside
+                let _ = fs::rename(&p, dir.join(format!("notes.corrupt-{}.json", now())));
+                Db::default()
+            }),
+            Err(_) => Db::default(),
+        };
+        let mut db = db;
+        for n in db.notes.iter_mut() {
+            n.color = migrate_color(&n.color);
+        }
+        db.settings.default_color = migrate_color(&db.settings.default_color);
+        Store { dir, db: Mutex::new(db) }
+    }
+    fn persist(&self, db: &Db) {
+        let tmp = self.dir.join("notes.json.tmp");
+        if let Ok(s) = serde_json::to_string_pretty(db) {
+            if fs::write(&tmp, s).is_ok() {
+                let _ = fs::rename(&tmp, self.dir.join("notes.json"));
+            }
+        }
+    }
+}
+
+/// v1.0 palette -> v1.1 palette
+fn migrate_color(c: &str) -> String {
+    match c {
+        "lemon" | "sand" => "paper",
+        "peach" => "clay",
+        "rose" => "blush",
+        "lilac" => "lavender",
+        "sky" => "ocean",
+        "mint" => "sage",
+        "graphite" => "ink",
+        o => o,
+    }
+    .to_string()
+}
+
+/// Data lives next to the exe (portable, keeps everything on the install drive);
+/// falls back to %APPDATA% when the install folder is read-only.
+fn resolve_dir(app: &AppHandle) -> PathBuf {
+    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("data"))) {
+        if fs::create_dir_all(&d).is_ok() && fs::write(d.join(".probe"), b"").is_ok() {
+            return d;
+        }
+    }
+    let d = app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from("data"));
+    let _ = fs::create_dir_all(&d);
+    d
+}
+
+/// One backup per day, 10 kept.
+fn backup(dir: &PathBuf) {
+    let src = dir.join("notes.json");
+    if !src.exists() {
+        return;
+    }
+    let bdir = dir.join("backups");
+    let _ = fs::create_dir_all(&bdir);
+    let day = now() / 86_400_000;
+    let dst = bdir.join(format!("notes-{day}.json"));
+    if !dst.exists() {
+        let _ = fs::copy(&src, &dst);
+    }
+    if let Ok(rd) = fs::read_dir(&bdir) {
+        let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        files.sort();
+        while files.len() > 10 {
+            let _ = fs::remove_file(files.remove(0));
+        }
+    }
+}
+
+fn apply_fx(win: &WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    {
+        let ok = window_vibrancy::apply_mica(win, None).is_ok();
+        FX.store(ok, Ordering::Relaxed);
+    }
+}
+
+fn on_screen(app: &AppHandle, x: f64, y: f64) -> bool {
+    app.available_monitors()
+        .map(|ms| {
+            ms.iter().any(|m| {
+                let s = m.scale_factor();
+                let (p, z) = (m.position(), m.size());
+                let (mx, my) = (p.x as f64 / s, p.y as f64 / s);
+                let (mw, mh) = (z.width as f64 / s, z.height as f64 / s);
+                x + 60.0 >= mx && x < mx + mw - 60.0 && y >= my - 10.0 && y < my + mh - 50.0
+            })
+        })
+        .unwrap_or(true)
+}
+
+fn webview_dir(app: &AppHandle) -> PathBuf {
+    app.state::<Store>().dir.join("webview")
+}
+
+fn open_note_window(app: &AppHandle, n: &Note) {
+    let label = format!("note-{}", n.id);
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        return;
+    }
+    let (mut x, mut y) = (n.x, n.y);
+    if !on_screen(app, x, y) {
+        x = 180.0;
+        y = 160.0;
+    }
+    let h = if n.collapsed { 46.0 } else { n.h };
+    match WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
+        .title("Plume")
+        .decorations(false)
+        .transparent(true)
+        .shadow(true)
+        .skip_taskbar(true)
+        .inner_size(n.w, h)
+        .min_inner_size(200.0, 46.0)
+        .position(x, y)
+        .always_on_top(n.pinned)
+        .visible(false)
+        .data_directory(webview_dir(app))
+        .build()
+    {
+        Ok(w) => apply_fx(&w),
+        Err(e) => eprintln!("window error: {e}"),
+    }
+}
+
+fn show_hub(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("hub") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        let _ = app.emit_to("hub", "hub-focus", ());
+        return;
+    }
+    if let Ok(w) = WebviewWindowBuilder::new(app, "hub", WebviewUrl::App("index.html".into()))
+        .title("Plume")
+        .decorations(false)
+        .transparent(true)
+        .shadow(true)
+        .inner_size(1000.0, 680.0)
+        .min_inner_size(600.0, 440.0)
+        .center()
+        .visible(false)
+        .data_directory(webview_dir(app))
+        .build()
+    {
+        apply_fx(&w);
+    }
+}
+
+fn create_note(app: &AppHandle) -> Note {
+    let st = app.state::<Store>();
+    let mut n = Note::default();
+    if let Ok(p) = app.cursor_position() {
+        let s = app.primary_monitor().ok().flatten().map(|m| m.scale_factor()).unwrap_or(1.0);
+        n.x = p.x / s - 60.0;
+        n.y = p.y / s - 20.0;
+    }
+    {
+        let mut db = st.db.lock().unwrap();
+        n.color = db.settings.default_color.clone();
+        db.notes.push(n.clone());
+        st.persist(&db);
+    }
+    open_note_window(app, &n);
+    let _ = app.emit("notes-changed", ());
+    n
+}
+
+fn show_all(app: &AppHandle) {
+    let list: Vec<Note> = {
+        let st = app.state::<Store>();
+        let db = st.db.lock().unwrap();
+        db.notes.iter().filter(|n| n.open && !n.archived && !n.trashed).cloned().collect()
+    };
+    for n in &list {
+        open_note_window(app, n);
+    }
+}
+
+fn hide_all(app: &AppHandle) {
+    for (label, w) in app.webview_windows() {
+        if label.starts_with("note-") {
+            let _ = w.hide();
+        }
+    }
+}
+
+type S<'a> = tauri::State<'a, Store>;
+
+#[tauri::command]
+fn get_notes(st: S) -> Vec<Note> {
+    st.db.lock().unwrap().notes.clone()
+}
+
+#[tauri::command]
+fn get_note(st: S, id: String) -> Option<Note> {
+    st.db.lock().unwrap().notes.iter().find(|n| n.id == id).cloned()
+}
+
+/// Partial update: only the given fields are merged, so concurrent writers don't clobber each other.
+#[tauri::command]
+fn update_note(app: AppHandle, st: S, id: String, patch: Value) -> Result<(), String> {
+    {
+        let mut db = st.db.lock().unwrap();
+        let i = db.notes.iter().position(|n| n.id == id).ok_or("note introuvable")?;
+        let mut v = serde_json::to_value(&db.notes[i]).map_err(|e| e.to_string())?;
+        if let (Some(o), Some(p)) = (v.as_object_mut(), patch.as_object()) {
+            for (k, val) in p {
+                o.insert(k.clone(), val.clone());
+            }
+        }
+        let mut n: Note = serde_json::from_value(v).map_err(|e| e.to_string())?;
+        if patch.get("content").is_some() {
+            n.updated = now();
+        }
+        db.notes[i] = n;
+        st.persist(&db);
+    }
+    let _ = app.emit_to("hub", "notes-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+async fn new_note(app: AppHandle) -> Note {
+    create_note(&app)
+}
+
+#[tauri::command]
+async fn open_note(app: AppHandle, id: String) {
+    let n = {
+        let st = app.state::<Store>();
+        let mut db = st.db.lock().unwrap();
+        let Some(n) = db.notes.iter_mut().find(|n| n.id == id) else { return };
+        n.open = true;
+        n.archived = false;
+        n.trashed = false;
+        let c = n.clone();
+        st.persist(&db);
+        c
+    };
+    open_note_window(&app, &n);
+    let _ = app.emit("notes-changed", ());
+}
+
+#[tauri::command]
+async fn set_note_state(app: AppHandle, id: String, open: Option<bool>, archived: Option<bool>, trashed: Option<bool>) {
+    let n = {
+        let st = app.state::<Store>();
+        let mut db = st.db.lock().unwrap();
+        let Some(n) = db.notes.iter_mut().find(|n| n.id == id) else { return };
+        if let Some(v) = open { n.open = v; }
+        if let Some(v) = archived { n.archived = v; }
+        if let Some(v) = trashed { n.trashed = v; }
+        if n.archived || n.trashed { n.open = false; }
+        let c = n.clone();
+        st.persist(&db);
+        c
+    };
+    if n.open {
+        open_note_window(&app, &n);
+    } else if let Some(w) = app.get_webview_window(&format!("note-{id}")) {
+        let _ = w.close();
+    }
+    let _ = app.emit("notes-changed", ());
+}
+
+#[tauri::command]
+async fn delete_note(app: AppHandle, id: String) {
+    {
+        let st = app.state::<Store>();
+        let mut db = st.db.lock().unwrap();
+        db.notes.retain(|n| n.id != id);
+        st.persist(&db);
+    }
+    if let Some(w) = app.get_webview_window(&format!("note-{id}")) {
+        let _ = w.close();
+    }
+    let _ = app.emit("notes-changed", ());
+}
+
+#[tauri::command]
+fn empty_trash(app: AppHandle, st: S) {
+    let mut db = st.db.lock().unwrap();
+    db.notes.retain(|n| !n.trashed);
+    st.persist(&db);
+    let _ = app.emit("notes-changed", ());
+}
+
+#[tauri::command]
+async fn show_hub_cmd(app: AppHandle) {
+    show_hub(&app);
+}
+
+#[tauri::command]
+async fn show_all_cmd(app: AppHandle) {
+    show_all(&app);
+}
+
+#[tauri::command]
+fn hide_all_cmd(app: AppHandle) {
+    hide_all(&app);
+}
+
+#[tauri::command]
+fn get_settings(st: S) -> Settings {
+    st.db.lock().unwrap().settings.clone()
+}
+
+#[tauri::command]
+fn set_settings(app: AppHandle, st: S, patch: Value) -> Result<(), String> {
+    {
+        let mut db = st.db.lock().unwrap();
+        let mut v = serde_json::to_value(&db.settings).map_err(|e| e.to_string())?;
+        if let (Some(o), Some(p)) = (v.as_object_mut(), patch.as_object()) {
+            for (k, val) in p {
+                o.insert(k.clone(), val.clone());
+            }
+        }
+        db.settings = serde_json::from_value(v).map_err(|e| e.to_string())?;
+        st.persist(&db);
+    }
+    let _ = app.emit("settings-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+fn get_autostart(app: AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, on: bool) -> Result<(), String> {
+    let al = app.autolaunch();
+    if on { al.enable() } else { al.disable() }.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn fx_enabled() -> bool {
+    FX.load(Ordering::Relaxed)
+}
+
+#[tauri::command]
+fn data_dir(st: S) -> String {
+    st.dir.display().to_string()
+}
+
+const WELCOME: &str = r#"<h2>Bienvenue dans Plume ✨</h2><p>Tes notes flottent sur le bureau et se sauvegardent toutes seules.</p><ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>Installer Plume</p></li><li data-type="taskItem" data-checked="false"><p>Créer une note avec <strong>Ctrl+Alt+N</strong></p></li><li data-type="taskItem" data-checked="false"><p>Tout retrouver avec <strong>Ctrl+Alt+K</strong></p></li></ul><p><strong>Ctrl+1</strong> case à cocher · <strong>Ctrl+T</strong> titre · <mark>#tags</mark> pour classer. Double-clic sur la barre du haut pour replier la note.</p>"#;
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let new_i = MenuItem::with_id(app, "new", "Nouvelle note\tCtrl+Alt+N", true, None::<&str>)?;
+    let hub_i = MenuItem::with_id(app, "hub", "Toutes les notes\tCtrl+Alt+K", true, None::<&str>)?;
+    let show_i = MenuItem::with_id(app, "show", "Afficher les notes", true, None::<&str>)?;
+    let hide_i = MenuItem::with_id(app, "hide", "Masquer les notes", true, None::<&str>)?;
+    let on = app.autolaunch().is_enabled().unwrap_or(false);
+    let auto_i = CheckMenuItem::with_id(app, "auto", "Lancer au démarrage", true, on, None::<&str>)?;
+    let quit_i = MenuItem::with_id(app, "quit", "Quitter", true, None::<&str>)?;
+    let s1 = PredefinedMenuItem::separator(app)?;
+    let s2 = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&new_i, &hub_i, &s1, &show_i, &hide_i, &s2, &auto_i, &quit_i])?;
+    let auto_c = auto_i.clone();
+    TrayIconBuilder::with_id("main")
+        .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
+        .tooltip("Plume")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(move |app, e| match e.id.as_ref() {
+            "new" => {
+                create_note(app);
+            }
+            "hub" => show_hub(app),
+            "show" => show_all(app),
+            "hide" => hide_all(app),
+            "auto" => {
+                let al = app.autolaunch();
+                let on = !al.is_enabled().unwrap_or(false);
+                let _ = if on { al.enable() } else { al.disable() };
+                let _ = auto_c.set_checked(on);
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|t, e| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                show_hub(t.app_handle());
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
+fn reminder_loop(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(15));
+        let due: Vec<Note> = {
+            let st = app.state::<Store>();
+            let mut db = st.db.lock().unwrap();
+            let t = now();
+            let mut v = vec![];
+            for n in db.notes.iter_mut() {
+                if matches!(n.reminder, Some(r) if r <= t) && !n.trashed {
+                    n.reminder = None;
+                    n.open = true;
+                    n.archived = false;
+                    v.push(n.clone());
+                }
+            }
+            if !v.is_empty() {
+                st.persist(&db);
+            }
+            v
+        };
+        for n in due {
+            let body: String = n.text.lines().find(|l| !l.trim().is_empty()).unwrap_or("Note").chars().take(120).collect();
+            let _ = app.notification().builder().title("⏰ Rappel").body(body).show();
+            let (h, n2) = (app.clone(), n.clone());
+            let _ = app.run_on_main_thread(move || open_note_window(&h, &n2));
+            let _ = app.emit_to(format!("note-{}", n.id).as_str(), "note-external", ());
+            let _ = app.emit("notes-changed", ());
+        }
+    });
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_hub(app)))
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, sc, ev| {
+                    if ev.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    if sc.matches(Modifiers::CONTROL | Modifiers::ALT, Code::KeyN) {
+                        create_note(app);
+                    } else if sc.matches(Modifiers::CONTROL | Modifiers::ALT, Code::KeyK) {
+                        show_hub(app);
+                    }
+                })
+                .build(),
+        )
+        .setup(|app| {
+            let h = app.handle().clone();
+            let dir = resolve_dir(&h);
+            import_legacy(&dir);
+            backup(&dir);
+            app.manage(PendingUpdate::default());
+            app.manage(Store::load(dir));
+            build_tray(&h)?;
+            let gs = h.global_shortcut();
+            let _ = gs.register(Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyN));
+            let _ = gs.register(Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyK));
+
+            let first = {
+                let st = h.state::<Store>();
+                let mut db = st.db.lock().unwrap();
+                let first = !db.settings.initialized;
+                if first {
+                    db.settings.initialized = true;
+                    let mut n = Note::default();
+                    n.content = WELCOME.into();
+                    n.text = "Bienvenue dans Plume".into();
+                    n.w = 360.0;
+                    n.h = 430.0;
+                    db.notes.push(n);
+                }
+                st.persist(&db);
+                first
+            };
+            if first {
+                let _ = h.autolaunch().enable();
+            }
+            show_all(&h);
+            let autostart = std::env::args().any(|a| a == "--autostart");
+            let any_open = h.webview_windows().keys().any(|l| l.starts_with("note-"));
+            if !autostart && !any_open {
+                show_hub(&h);
+            }
+            let hu = h.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(10));
+                loop {
+                    let _ = tauri::async_runtime::block_on(check_updates(&hu));
+                    std::thread::sleep(Duration::from_secs(6 * 3600));
+                }
+            });
+            reminder_loop(h);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_notes, get_note, update_note, new_note, open_note, set_note_state, delete_note,
+            empty_trash, show_hub_cmd, show_all_cmd, hide_all_cmd, get_settings, set_settings,
+            get_autostart, set_autostart, fx_enabled, data_dir, check_update, pending_update, install_update
+        ])
+        .build(tauri::generate_context!())
+        .expect("erreur au lancement de Plume")
+        .run(|_app, e| {
+            if let RunEvent::ExitRequested { api, code, .. } = e {
+                if code.is_none() {
+                    api.prevent_exit();
+                }
+            }
+        });
+}
