@@ -3,7 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import {
   Search, Plus, X, Minus, StickyNote, Archive, Trash2, Settings as Cog, Hash, Bell, Pin,
-  ArchiveRestore, RotateCcw, Eye, EyeOff, Keyboard, FolderOpen,
+  ArchiveRestore, RotateCcw, Eye, EyeOff, Keyboard, FolderOpen, ArrowUpDown,
 } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
 import { RefreshCw, LayoutGrid } from "lucide-react";
@@ -28,6 +28,8 @@ export default function Hub() {
   const [notes, setNotes] = useState<Note[]>([]);
   const [tab, setTab] = useState<Tab>("notes");
   const [q, setQ] = useState("");
+  const [sort, setSortS] = useState<Sort>(() => (localStorage.getItem("plume.sort") as Sort) || "updated");
+  const setSort = (s: Sort) => { setSortS(s); localStorage.setItem("plume.sort", s); };
   const [tag, setTag] = useState<string | null>(null);
   const [projs, setProjs] = useState<Project[]>([]);
   const [proj, setProj] = useState<string | null>(null);
@@ -56,8 +58,10 @@ export default function Hub() {
       .filter((n) => !tag || n.tags.includes(tag))
       .filter((n) => !proj || n.project === proj)
       .filter((n) => !nq || norm(n.text).includes(nq))
-      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated - a.updated);
-  }, [notes, tab, q, tag, proj]);
+      .sort(SORTS[sort].cmp);
+  }, [notes, tab, q, tag, proj, sort]);
+  const groups = useMemo(() => groupByDate(list, sort), [list, sort]);
+  const openCount = list.filter((n) => n.open).length;
 
   const active = notes.filter((n) => !n.archived && !n.trashed);
   const todo = active.reduce((s, n) => s + openTasks(n), 0);
@@ -162,9 +166,28 @@ export default function Hub() {
                 </div>
               )}
               {list.length === 0 ? <Empty tab={tab} q={q} /> : (
-                <div className="grid">
-                  {list.map((n, i) => <Card key={n.id} n={n} tab={tab} i={i} project={projs.find((p) => p.id === n.project)} />)}
-                </div>
+                <>
+                  <div className="list-bar">
+                    <span className="muted small">
+                      {list.length} note{list.length > 1 ? "s" : ""}
+                      {tab === "notes" && <> · <span className="open-dot" /> {openCount} ouverte{openCount > 1 ? "s" : ""} sur le bureau</>}
+                    </span>
+                    <label className="sort-sel" title="Trier les notes">
+                      <ArrowUpDown size={13} />
+                      <select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+                        {(Object.keys(SORTS) as Sort[]).map((k) => <option key={k} value={k}>{SORTS[k].label}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                  {groups.map((g, gi) => (
+                    <section key={g.label || gi}>
+                      {g.label && <div className="grp-label">{g.label}<span>{g.items.length}</span></div>}
+                      <div className="grid">
+                        {g.items.map((n) => <Card key={n.id} n={n} tab={tab} i={list.indexOf(n)} sort={sort} project={projs.find((p) => p.id === n.project)} />)}
+                      </div>
+                    </section>
+                  ))}
+                </>
               )}
             </>
           )}
@@ -227,22 +250,49 @@ function SideItem(p: { icon: React.ReactNode; label: string; n?: number; on?: bo
   );
 }
 
-function Card({ n, tab, i, project }: { n: Note; tab: Tab; i: number; project?: Project }) {
+type Sort = "updated" | "created" | "open" | "alpha";
+const titleOf = (n: Note) => (n.text.split("\n").find((l) => l.trim()) || "").trim().toLocaleLowerCase("fr");
+const SORTS: Record<Sort, { label: string; cmp: (a: Note, b: Note) => number }> = {
+  updated: { label: "Dernière modification", cmp: (a, b) => b.updated - a.updated },
+  created: { label: "Date de création", cmp: (a, b) => b.created - a.created },
+  open: { label: "Ouvertes d'abord", cmp: (a, b) => Number(b.open) - Number(a.open) || b.updated - a.updated },
+  alpha: { label: "Titre (A → Z)", cmp: (a, b) => titleOf(a).localeCompare(titleOf(b), "fr") || b.updated - a.updated },
+};
+
+/** Date sorts are split into readable buckets: Aujourd'hui, Hier, Cette semaine… */
+function groupByDate(list: Note[], sort: Sort): { label: string | null; items: Note[] }[] {
+  if (sort !== "updated" && sort !== "created") return [{ label: null, items: list }];
+  const day = new Date(); day.setHours(0, 0, 0, 0);
+  const t0 = day.getTime(), D = 86400000;
+  const buckets: [string, number][] = [["Aujourd'hui", t0], ["Hier", t0 - D], ["Cette semaine", t0 - 6 * D], ["Ce mois-ci", t0 - 29 * D], ["Plus ancien", -Infinity]];
+  const out: { label: string; items: Note[] }[] = [];
+  for (const n of list) {
+    const t = sort === "created" ? n.created : n.updated;
+    const label = buckets.find(([, from]) => t >= from)![0];
+    const last = out[out.length - 1];
+    if (last && last.label === label) last.items.push(n); else out.push({ label, items: [n] });
+  }
+  return out;
+}
+
+function Card({ n, tab, i, sort, project }: { n: Note; tab: Tab; i: number; sort: Sort; project?: Project }) {
   const stop = (f: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); f(); };
   return (
-    <div className={`card ${n.open ? "is-open" : ""}`} data-color={n.color} style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }}
+    <div className={`card ${n.open && tab === "notes" ? "is-open" : tab === "notes" ? "is-closed" : ""}`} data-color={n.color} style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }}
       onClick={() => tab !== "trash" && api.open(n.id)}>
       <div className="card-body" dangerouslySetInnerHTML={{ __html: n.content || "<p class='muted'>Note vide</p>" }} />
       <div className="card-foot">
         <div className="card-meta">
+          {n.open && tab === "notes" && <span className="open-badge" title="Cette note est affichée sur le bureau"><span className="open-dot" />Ouverte</span>}
           {project && <span className="proj-chip"><span className="proj-dot" style={{ background: project.color }} />{project.name}</span>}
           {n.pinned && <Pin size={11} />}
           {n.reminder && <span className="chip sm"><Bell size={10} />{fmtDate(n.reminder)}</span>}
           {n.tags.slice(0, 3).map((t) => <span key={t} className="tag">#{t}</span>)}
-          <span className="when">{ago(n.updated)}</span>
+          <span className="when" title={`Créée ${fmtDate(n.created)} · modifiée ${fmtDate(n.updated)}`}>{sort === "created" ? `créée ${ago(n.created)}` : ago(n.updated)}</span>
         </div>
         <div className="card-actions">
           {tab === "notes" && <>
+            <button className="ib" title={n.open ? "Fermer (retirer du bureau)" : "Ouvrir sur le bureau"} onClick={stop(() => n.open ? api.setState(n.id, { open: false }) : api.open(n.id))}>{n.open ? <EyeOff size={14} /> : <Eye size={14} />}</button>
             <button className="ib" title="Archiver" onClick={stop(() => api.setState(n.id, { archived: true }))}><Archive size={14} /></button>
             <button className="ib danger" title="Corbeille" onClick={stop(() => api.setState(n.id, { trashed: true }))}><Trash2 size={14} /></button>
           </>}
