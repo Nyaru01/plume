@@ -20,8 +20,10 @@ $tmp = "$root\docs\_guide-build.html"
 [IO.File]::WriteAllText($tmp, $html, (New-Object Text.UTF8Encoding($false)))
 $pdf = "$out\Guide Plume.pdf"
 $prof = Join-Path $env:TEMP "plume-pdf-profile"
+$ErrorActionPreference = "Continue"
 & $browser --headless=new --disable-gpu --no-pdf-header-footer --user-data-dir="$prof" --print-to-pdf="$pdf" ("file:///" + ($tmp -replace '\\','/')) 2>$null | Out-Null
 Start-Sleep 2
+$ErrorActionPreference = "Stop"
 Remove-Item $tmp
 if (-not (Test-Path $pdf)) { throw "Le PDF n'a pas été créé." }
 
