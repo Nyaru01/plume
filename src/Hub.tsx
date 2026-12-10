@@ -496,8 +496,19 @@ function SyncPane() {
     <div className="backup">
       {info.dir ? (
         <>
+          {(info.cloud === "signed_out" || info.cloud === "stopped") && (
+            <div className="sync-warn">
+              <b>{info.cloud === "signed_out" ? "OneDrive n'est pas connecté" : "OneDrive est arrêté"}</b>
+              <span>{info.cloud === "signed_out"
+                ? "Tes notes sont bien copiées dans le dossier OneDrive de ce PC, mais rien ne part dans le cloud tant que tu n'es pas connecté à ton compte Microsoft. Connecte-toi : l'envoi démarre tout seul."
+                : "Tes notes attendent sur ce PC : relance OneDrive pour qu'elles partent dans le cloud."}</span>
+              <button className="pill primary" onClick={() => sync.openOneDrive().catch((e) => setErr(String(e)))}>
+                <Cloud size={13} /> {info.cloud === "signed_out" ? "Se connecter à OneDrive" : "Lancer OneDrive"}
+              </button>
+            </div>
+          )}
           <p className="muted small">
-            <b className={info.error ? "sync-bad" : "sync-ok"}>{info.error ? "Synchronisation en pause" : "Synchronisation active"}</b>
+            <b className={info.error ? "sync-bad" : info.cloud === "signed_out" || info.cloud === "stopped" ? "sync-wait" : "sync-ok"}>{info.error ? "Synchronisation en pause" : info.cloud === "signed_out" || info.cloud === "stopped" ? "En attente de OneDrive" : "Synchronisation active"}</b>
             {" · "}dossier <code>{shown}</code>
             {info.error ? <> · {info.error}</> : info.last ? <> · dernière mise à jour {ago(info.last)}</> : null}
           </p>

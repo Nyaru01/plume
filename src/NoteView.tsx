@@ -198,6 +198,7 @@ export default function NoteView({ id }: { id: string }) {
     const c = !n.collapsed;
     noteRef.current = { ...n, collapsed: c };
     patch({ collapsed: c });
+    if (n.group) await invoke("shift_below", { id, dy: c ? BAR - n.h : n.h - BAR });
     await win.setSize(new LogicalSize(n.w, c ? BAR : n.h));
   };
   const togglePin = async () => {

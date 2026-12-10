@@ -40,6 +40,63 @@ pub fn onedrive() -> Option<String> {
         .find(|p| !p.is_empty() && std::path::Path::new(p).is_dir())
 }
 
+/// Lance une commande Windows sans fenêtre et renvoie sa sortie.
+fn quiet(cmd: &str, args: &[&str]) -> String {
+    let mut c = std::process::Command::new(cmd);
+    c.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    c.output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+}
+
+/// Dossiers des comptes OneDrive réellement connectés (vide si personne n'est connecté).
+fn onedrive_accounts() -> Vec<String> {
+    quiet("reg", &["query", r"HKCU\Software\Microsoft\OneDrive\Accounts", "/s", "/v", "UserFolder"])
+        .lines()
+        .filter_map(|l| l.split_once("REG_SZ").map(|(_, v)| v.trim().to_string()))
+        .filter(|v| !v.is_empty())
+        .collect()
+}
+
+fn onedrive_running() -> bool {
+    quiet("tasklist", &["/FI", "IMAGENAME eq OneDrive.exe", "/NH"]).to_lowercase().contains("onedrive.exe")
+}
+
+/// État du cloud pour le dossier choisi : "ok", "signed_out" (OneDrive pas connecté),
+/// "stopped" (OneDrive arrêté) ou "" (autre dossier : on ne sait pas vérifier).
+fn cloud_state(dir: &str) -> String {
+    let d = dir.to_lowercase();
+    let under = |p: &str| !p.is_empty() && d.starts_with(&p.to_lowercase());
+    let accounts = onedrive_accounts();
+    if accounts.iter().any(|a| under(a)) {
+        return if onedrive_running() { "ok" } else { "stopped" }.into();
+    }
+    if ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"].iter().filter_map(|k| std::env::var(k).ok()).any(|p| under(&p)) {
+        return "signed_out".into();
+    }
+    String::new()
+}
+
+/// Ouvre OneDrive (fenêtre de connexion s'il n'y a pas de compte).
+#[tauri::command]
+pub fn open_onedrive() -> Result<(), String> {
+    let mut paths = vec![];
+    if let Ok(l) = std::env::var("LOCALAPPDATA") {
+        paths.push(PathBuf::from(l).join(r"Microsoft\OneDrive\OneDrive.exe"));
+    }
+    for k in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Ok(p) = std::env::var(k) {
+            paths.push(PathBuf::from(p).join(r"Microsoft OneDrive\OneDrive.exe"));
+        }
+    }
+    let exe = paths.into_iter().find(|p| p.exists()).ok_or("OneDrive n'est pas installé sur ce PC.")?;
+    std::process::Command::new(exe).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[derive(Default)]
 pub struct SyncState {
     pub last: Mutex<i64>,
@@ -193,6 +250,7 @@ pub struct SyncInfo {
     onedrive: Option<String>,
     last: i64,
     error: Option<String>,
+    cloud: String,
 }
 
 #[tauri::command]
@@ -201,7 +259,8 @@ pub fn sync_info(app: AppHandle) -> SyncInfo {
     let last = *ss.last.lock().unwrap();
     let error = ss.error.lock().unwrap().clone();
     let dir = app.state::<Store>().db.lock().unwrap().settings.sync_dir.clone();
-    SyncInfo { dir, onedrive: onedrive(), last, error }
+    let cloud = if dir.is_empty() { String::new() } else { cloud_state(&dir) };
+    SyncInfo { dir, onedrive: onedrive(), last, error, cloud }
 }
 
 /// Active (dossier donné) ou arrête (chaîne vide) la synchronisation, puis synchronise tout de suite.

@@ -100,8 +100,9 @@ export const backups = {
 };
 export const setPlumo = (on: boolean) => invoke("set_plumo", { on });
 
-export type SyncInfo = { dir: string; onedrive: string | null; last: number; error: string | null };
+export type SyncInfo = { dir: string; onedrive: string | null; last: number; error: string | null; cloud: "" | "ok" | "signed_out" | "stopped" };
 export const sync = {
   info: () => invoke<SyncInfo>("sync_info"),
   setDir: (dir: string) => invoke<SyncInfo>("set_sync_dir", { dir }),
+  openOneDrive: () => invoke<void>("open_onedrive"),
 };

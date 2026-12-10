@@ -677,6 +677,30 @@ fn on_moved(app: &AppHandle, label: &str, x: i32, y: i32) {
     }
 }
 
+
+/// Une note du groupe change de hauteur (repliée / dépliée) : les notes aimantées
+/// placées en dessous d'elle (même colonne) montent ou descendent d'autant.
+#[tauri::command]
+fn shift_below(app: AppHandle, id: String, dy: f64) {
+    let label = format!("note-{id}");
+    let Some(w) = app.get_webview_window(&label) else { return };
+    let sf = w.scale_factor().unwrap_or(1.0);
+    let pos = |l: &str| {
+        let known = app.state::<MotionState>().0.lock().unwrap().last.get(l).copied();
+        known.or_else(|| app.get_webview_window(l).and_then(|w| w.outer_position().ok()).map(|p| (p.x, p.y)))
+    };
+    let (Some(me), Ok(sz)) = (pos(&label), w.outer_size()) else { return };
+    let (bottom, left, right) = (me.1 + sz.height as i32, me.0, me.0 + sz.width as i32);
+    let d = (dy * sf).round() as i32;
+    let tol = (6.0 * sf) as i32;
+    for l in group_members(&app, &id) {
+        let (Some(p), Some(ow)) = (pos(&l), app.get_webview_window(&l)) else { continue };
+        let width = ow.outer_size().map(|s| s.width as i32).unwrap_or(0);
+        if p.1 >= bottom - tol && p.0 < right && left < p.0 + width {
+            place(&app, &l, p.0, p.1 + d);
+        }
+    }
+}
 /// After a drag: snap to the nearest neighbouring note edge and join its magnet group.
 #[tauri::command]
 async fn snap_note(app: AppHandle, id: String) {
@@ -1545,7 +1569,7 @@ pub fn run() {
             get_autostart, set_autostart, fx_enabled, data_dir, check_update, pending_update, install_update,
             reopen_last, duplicate_note, arrange_notes, snap_note, unlink_note,
             get_projects, save_project, delete_project, focus_project,
-            ai_status, ai_warmup, ai_run, ai_pull, ai_install, sync::sync_info, sync::set_sync_dir,
+            ai_status, ai_warmup, ai_run, ai_pull, ai_install, shift_below, sync::sync_info, sync::set_sync_dir, sync::open_onedrive,
             list_backups, export_notes, import_notes, restore_backup, backup_now, set_plumo, unlink_group
         ])
         .build(tauri::generate_context!())
