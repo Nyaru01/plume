@@ -116,6 +116,7 @@ export function AiButton({ editor }: { editor: Editor | null }) {
   const [res, setRes] = useState<Result | null>(null);
   const [q, setQ] = useState("");
   const [copied, setCopied] = useState(false);
+  const [live, setLive] = useState("");
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -144,7 +145,10 @@ export function AiButton({ editor }: { editor: Editor | null }) {
         ? "Réponds à la question de l'utilisateur en t'appuyant uniquement sur la note fournie. Sois bref et concret."
         : a.prompt);
       const input = a.mode === "ask" ? `Note :\n${text}\n\nQuestion : ${question}` : text;
-      const out = await ai.run(GUIDE, task, input);
+      const req = Math.random().toString(36).slice(2);
+      const un = await listen<{ req: string; text: string }>("ai-chunk", (e) => { if (e.payload.req === req) setLive(e.payload.text); });
+      let out = "";
+      try { out = await ai.run(req, GUIDE, task, input); } finally { un(); setLive(""); }
       if (!out) throw "Réponse vide.";
       setRes({ action: a, text: a.mode === "title" ? out.split("\n")[0].replace(/^#+\s*|["«»]/g, "").trim() : out, range });
     } catch (e) {
@@ -217,7 +221,9 @@ export function AiButton({ editor }: { editor: Editor | null }) {
                 <input placeholder="Poser une question sur la note…" value={q} onChange={(e) => setQ(e.target.value)} disabled={!!busy || !status} />
                 <button type="submit" disabled={!q.trim() || !!busy}>{busy === "ask" ? <Loader2 size={13} className="spin" /> : <ArrowUp size={13} />}</button>
               </form>
-              {busy && <div className="ai-wait">Plumo réfléchit…</div>}
+              {busy && (live
+                ? <div className="ai-preview ai-live">{live}<span className="ai-caret" /></div>
+                : <div className="ai-wait">Plumo réfléchit…</div>)}
               {err && <div className="ai-err">{err}</div>}
             </>
           )}
@@ -239,7 +245,6 @@ export function PlumoIcon({ size = 14 }: { size?: number }) {
   );
 }
 
-export const RECOMMENDED = "qwen3:4b-instruct";
 
 /** Shown when the AI can't run: guides the user, installs the model in one click. */
 export function AiSetup({ status, onChange, compact }: { status: AiStatus | null; onChange: (s: AiStatus) => void; compact?: boolean }) {
@@ -264,7 +269,7 @@ export function AiSetup({ status, onChange, compact }: { status: AiStatus | null
       setPull({ pct, label });
     });
     try {
-      await ai.pull(RECOMMENDED);
+      await ai.pull(status!.recModel);
       onChange(await ai.status());
     } catch (e) {
       setErr(String(e));
@@ -275,9 +280,15 @@ export function AiSetup({ status, onChange, compact }: { status: AiStatus | null
 
   if (!status) return null;
   const noModel = status.ok && status.models.length === 0;
-  const missingQwen = status.ok && !status.models.some((m) => m.startsWith("qwen3"));
-
-  if (status.ok && !noModel && (compact || !missingQwen)) return null;
+  const tag = (m: string) => (m.includes(":") ? m : m + ":latest");
+  const missingRec = status.ok && !status.models.some((m) => tag(m) === tag(status.recModel));
+  if (status.ok && !noModel && (compact || !missingRec)) return null;
+  const light = status.recModel.includes("1.7b");
+  const ram = status.ramGb > 0 ? `${Math.round(status.ramGb)} Go de mémoire` : "ton PC";
+  const why = light
+    ? `Version légère, adaptée à ${ram} : rapide même sans carte graphique.`
+    : `Version complète, la meilleure en français pour ${ram}.`;
+  const size = status.recSizeGb.toLocaleString("fr-FR");
 
   return (
     <div className="ai-off">
@@ -294,17 +305,15 @@ export function AiSetup({ status, onChange, compact }: { status: AiStatus | null
         </>
       ) : (
         <>
-          <b>{noModel ? "Il manque le modèle d'IA" : "Modèle recommandé : Qwen 3"}</b>
-          <span>{noModel
-            ? "Ollama est prêt. Installe Qwen 3, un modèle léger et bon en français (2,3 Go, une seule fois)."
-            : "Qwen 3 (2,3 Go) donne les meilleurs résultats en français avec Plume."}</span>
+          <b>{noModel ? "Il manque le modèle d'IA" : `Modèle conseillé pour ce PC : ${status.recLabel}`}</b>
+          <span>{noModel ? `Ollama est prêt. Il reste à installer ${status.recLabel} (${size} Go, une seule fois).` : `Tu utilises ${status.model}.`} {why}</span>
           {pull ? (
             <div className="ai-pull">
               <div className="ai-bar"><i style={{ width: `${pull.pct}%` }} /></div>
               <span>{pull.label}</span>
             </div>
           ) : (
-            <button className="ai-link" onClick={install}>Installer Qwen 3</button>
+            <button className="ai-link" onClick={install}>Installer {status.recLabel} ({size} Go)</button>
           )}
         </>
       )}

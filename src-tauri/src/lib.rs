@@ -837,6 +837,29 @@ fn fx_enabled() -> bool {
 
 // ---------- IA locale (Ollama) ----------
 
+/// Modèle standard (PC avec 16 Go de RAM ou plus) et modèle léger (PC plus modestes).
+const AI_STANDARD: (&str, &str, f32) = ("qwen3:4b-instruct", "Qwen 3 4B", 2.5);
+const AI_LIGHT: (&str, &str, f32) = ("qwen3:1.7b", "Qwen 3 1.7B", 1.4);
+
+fn total_ram_gb() -> f32 {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut m: MEMORYSTATUSEX = std::mem::zeroed();
+        m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        if GlobalMemoryStatusEx(&mut m) != 0 {
+            return m.ullTotalPhys as f32 / 1_073_741_824.0;
+        }
+    }
+    0.0
+}
+
+fn recommended() -> (&'static str, &'static str, f32) {
+    let ram = total_ram_gb();
+    // 0 = inconnu : on reste sur le modèle standard
+    if ram > 0.0 && ram < 15.0 { AI_LIGHT } else { AI_STANDARD }
+}
+
 fn ai_base(st: &S) -> (String, String) {
     let s = st.db.lock().unwrap().settings.clone();
     let url = if s.ai_url.trim().is_empty() { "http://localhost:11434".to_string() } else { s.ai_url.trim().trim_end_matches('/').to_string() };
@@ -859,41 +882,53 @@ async fn ai_list(url: &str) -> Result<Vec<String>, String> {
     let v: Value = r.json().await.map_err(|e| e.to_string())?;
     Ok(v["models"]
         .as_array()
-        .map(|a| a.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect())
+        .map(|a| a.iter().filter_map(|m| m["name"].as_str().map(String::from)).filter(|m| !m.contains("embed")).collect())
         .unwrap_or_default())
+}
+
+/// Choix du modèle : réglage de l'utilisateur, sinon le modèle adapté au PC, sinon un Qwen 3, sinon le premier.
+fn choose(models: &[String], wanted: &str) -> Option<String> {
+    let rec = recommended().0;
+    let tag = |m: &str| if m.contains(':') { m.to_string() } else { format!("{m}:latest") };
+    let has = |name: &str| models.iter().find(|m| tag(m) == tag(name)).cloned();
+    (!wanted.is_empty()).then(|| has(wanted)).flatten()
+        .or_else(|| has(rec))
+        .or_else(|| has(AI_STANDARD.0))
+        .or_else(|| has(AI_LIGHT.0))
+        .or_else(|| models.iter().find(|m| m.starts_with("qwen3")).cloned())
+        .or_else(|| models.first().cloned())
 }
 
 async fn ai_pick_model(url: &str, wanted: &str) -> Result<String, String> {
     let models = ai_list(url).await?;
-    if !wanted.is_empty() && models.iter().any(|m| m == wanted) {
-        return Ok(wanted.to_string());
-    }
-    models
-        .into_iter()
-        .find(|m| !m.contains("embed"))
-        .ok_or_else(|| "Aucun modèle Ollama installé. Exemple : ollama pull qwen3:4b-instruct".to_string())
+    choose(&models, wanted).ok_or_else(|| "Aucun modèle d'IA installé.".to_string())
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct AiStatus {
     ok: bool,
     models: Vec<String>,
     model: String,
     error: Option<String>,
+    ram_gb: f32,
+    rec_model: String,
+    rec_label: String,
+    rec_size_gb: f32,
 }
 
 #[tauri::command]
 async fn ai_status(app: AppHandle) -> AiStatus {
     let st = app.state::<Store>();
     let (url, wanted) = ai_base(&st);
+    let (rec_model, rec_label, rec_size_gb) = recommended();
+    let base = AiStatus {
+        ok: false, models: vec![], model: String::new(), error: None, ram_gb: total_ram_gb(),
+        rec_model: rec_model.into(), rec_label: rec_label.into(), rec_size_gb,
+    };
     match ai_list(&url).await {
-        Ok(models) => {
-            let model = if models.iter().any(|m| *m == wanted) { wanted } else {
-                models.iter().find(|m| !m.contains("embed")).cloned().unwrap_or_default()
-            };
-            AiStatus { ok: true, models, model, error: None }
-        }
-        Err(e) => AiStatus { ok: false, models: vec![], model: String::new(), error: Some(e) },
+        Ok(models) => AiStatus { ok: true, model: choose(&models, &wanted).unwrap_or_default(), models, ..base },
+        Err(e) => AiStatus { error: Some(e), ..base },
     }
 }
 
@@ -910,18 +945,8 @@ async fn ai_warmup(app: AppHandle) {
     }
 }
 
-
-/// Télécharge un modèle via Ollama en émettant la progression ("ai-pull" : {status, completed, total}).
-#[tauri::command]
-async fn ai_pull(app: AppHandle, model: String) -> Result<(), String> {
-    let st = app.state::<Store>();
-    let (url, _) = ai_base(&st);
-    let mut r = reqwest::Client::new()
-        .post(format!("{url}/api/pull"))
-        .json(&serde_json::json!({ "model": model, "stream": true }))
-        .send()
-        .await
-        .map_err(|_| "Ollama ne répond pas. Est-il lancé ?".to_string())?;
+/// Lit un flux NDJSON d'Ollama ligne par ligne.
+async fn ndjson(mut r: reqwest::Response, mut f: impl FnMut(Value) -> Result<(), String>) -> Result<(), String> {
     let mut buf: Vec<u8> = Vec::new();
     while let Some(chunk) = r.chunk().await.map_err(|e| e.to_string())? {
         buf.extend_from_slice(&chunk);
@@ -931,22 +956,40 @@ async fn ai_pull(app: AppHandle, model: String) -> Result<(), String> {
                 if let Some(e) = v["error"].as_str() {
                     return Err(e.to_string());
                 }
-                let _ = app.emit("ai-pull", serde_json::json!({
-                    "status": v["status"], "completed": v["completed"], "total": v["total"]
-                }));
+                f(v)?;
             }
         }
     }
-    let s = app.state::<Store>();
+    Ok(())
+}
+
+/// Télécharge un modèle via Ollama en émettant la progression ("ai-pull" : {status, completed, total}).
+#[tauri::command]
+async fn ai_pull(app: AppHandle, model: String) -> Result<(), String> {
+    let st = app.state::<Store>();
+    let (url, _) = ai_base(&st);
+    let r = reqwest::Client::new()
+        .post(format!("{url}/api/pull"))
+        .json(&serde_json::json!({ "model": model, "stream": true }))
+        .send()
+        .await
+        .map_err(|_| "Ollama ne répond pas. Est-il lancé ?".to_string())?;
+    ndjson(r, |v| {
+        let _ = app.emit("ai-pull", serde_json::json!({ "status": v["status"], "completed": v["completed"], "total": v["total"] }));
+        Ok(())
+    })
+    .await?;
     {
-        let mut db = s.db.lock().unwrap();
+        let mut db = st.db.lock().unwrap();
         db.settings.ai_model = model;
-        s.persist(&db);
+        st.persist(&db);
     }
     Ok(())
 }
+
+/// Lance une action IA. Le texte arrive au fil de l'eau dans la fenêtre appelante ("ai-chunk" : {req, text}).
 #[tauri::command]
-async fn ai_run(app: AppHandle, guide: String, task: String, text: String) -> Result<String, String> {
+async fn ai_run(app: AppHandle, window: tauri::Window, req: String, guide: String, task: String, text: String) -> Result<String, String> {
     let st = app.state::<Store>();
     // un plumo.md dans le dossier des données remplace le guide intégré (personnalisation)
     let guide = fs::read_to_string(st.dir.join("plumo.md")).ok().filter(|g| !g.trim().is_empty()).unwrap_or(guide);
@@ -955,7 +998,7 @@ async fn ai_run(app: AppHandle, guide: String, task: String, text: String) -> Re
     let model = ai_pick_model(&url, &wanted).await?;
     let body = serde_json::json!({
         "model": model,
-        "stream": false,
+        "stream": true,
         "think": false,
         "keep_alive": "15m",
         "options": { "temperature": 0.2 },
@@ -964,18 +1007,26 @@ async fn ai_run(app: AppHandle, guide: String, task: String, text: String) -> Re
             { "role": "user", "content": text }
         ]
     });
-    let r = ai_client(180)
+    let r = ai_client(300)
         .post(format!("{url}/api/chat"))
         .json(&body)
         .send()
         .await
         .map_err(|_| "Ollama ne répond pas. Est-il lancé ?".to_string())?;
-    let ok = r.status().is_success();
-    let v: Value = r.json().await.map_err(|e| e.to_string())?;
-    if !ok {
+    if !r.status().is_success() {
+        let v: Value = r.json().await.unwrap_or_default();
         return Err(v["error"].as_str().unwrap_or("Erreur Ollama").to_string());
     }
-    let mut out = v["message"]["content"].as_str().unwrap_or("").to_string();
+    let label = window.label().to_string();
+    let mut out = String::new();
+    ndjson(r, |v| {
+        if let Some(t) = v["message"]["content"].as_str() {
+            out.push_str(t);
+            let _ = app.emit_to(label.as_str(), "ai-chunk", serde_json::json!({ "req": req, "text": out }));
+        }
+        Ok(())
+    })
+    .await?;
     // retire un éventuel bloc de réflexion <think>…</think>
     if let (Some(a), Some(b)) = (out.find("<think>"), out.find("</think>")) {
         if b > a { out.replace_range(a..b + 8, ""); }
@@ -988,7 +1039,7 @@ fn data_dir(st: S) -> String {
     st.dir.display().to_string()
 }
 
-const WELCOME: &str = r#"<h2>Bienvenue dans Plume ✨</h2><p>Tes notes flottent sur le bureau et se sauvegardent toutes seules.</p><ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>Installer Plume</p></li><li data-type="taskItem" data-checked="false"><p>Créer une note avec <strong>Ctrl+Alt+N</strong></p></li><li data-type="taskItem" data-checked="false"><p>Tout retrouver avec <strong>Ctrl+Alt+K</strong></p></li></ul><p><strong>Ctrl+1</strong> case à cocher · <strong>Ctrl+T</strong> titre · <mark>#tags</mark> pour classer. Double-clic sur la barre du haut pour replier la note.</p>"#;
+const WELCOME: &str = r#"<h2>Bienvenue dans Plume</h2><p>Tes notes flottent sur le bureau et se sauvegardent toutes seules.</p><ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>Installer Plume</p></li><li data-type="taskItem" data-checked="false"><p>Créer une note avec <strong>Ctrl+Alt+N</strong></p></li><li data-type="taskItem" data-checked="false"><p>Tout retrouver avec <strong>Ctrl+Alt+K</strong></p></li></ul><p><strong>Ctrl+1</strong> case à cocher · <strong>Ctrl+T</strong> titre · <mark>#tags</mark> pour classer. Double-clic sur la barre du haut pour replier la note.</p>"#;
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let new_i = MenuItem::with_id(app, "new", "Nouvelle note\tCtrl+Alt+N", true, None::<&str>)?;

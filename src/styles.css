@@ -473,3 +473,7 @@ section + section .grp-label { margin-top: 10px; }
   padding: 2px 8px 2px 6px; border-radius: 99px; font-size: 10.5px; font-weight: 600; color: var(--n-ink, var(--ink));
   background: color-mix(in srgb, #2f9e62 14%, transparent); }
 .open-badge .open-dot { width: 6px; height: 6px; box-shadow: none; }
+.ai-live { margin-top: 7px; max-height: calc(100vh - 140px); }
+.ai-caret { display: inline-block; width: 6px; height: 13px; margin-left: 2px; vertical-align: -2px; border-radius: 1px;
+  background: var(--accent); animation: caret 1s steps(2) infinite; }
+@keyframes caret { 50% { opacity: 0; } }

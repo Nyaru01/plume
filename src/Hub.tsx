@@ -370,7 +370,7 @@ function AiRow() {
   const load = () => { setSt(null); ai.status().then(setSt); };
   useEffect(load, []);
   const sub = !st ? "Recherche d'Ollama…"
-    : st.ok ? (st.models.length ? `Ollama connecté · ${st.models.length} modèle(s). Clique sur Plumo en bas de chaque note.` : "Ollama est prêt, il reste à installer un modèle.")
+    : st.ok ? (st.models.length ? `Ollama connecté · modèle utilisé : ${st.model}. Clique sur Plumo en bas de chaque note.` : "Ollama est prêt, il reste à installer un modèle.")
     : "Non installée. 100 % locale et gratuite : tes notes ne quittent jamais ton PC.";
   return (
     <>
