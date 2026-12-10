@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { Feather, X, ArrowRight } from "lucide-react";
+import { Feather, X, ArrowRight, Check } from "lucide-react";
 import { updates, UpdateInfo } from "./api";
 
 export default function UpdateView() {
@@ -35,7 +35,13 @@ export default function UpdateView() {
       <div className="upd-hero"><div className="upd-icon"><Feather size={22} /></div></div>
       <h2>Plume {info.version} est disponible</h2>
       <p className="muted">Tu utilises la version {info.current}.</p>
-      {info.notes && <div className="upd-notes">{info.notes}</div>}
+      {info.notes && (
+        <ul className="upd-notes">
+          {info.notes.split("\n").map((l) => l.replace(/^\s*[-•*]\s*/, "").trim()).filter(Boolean).map((l, i) => (
+            <li key={i}><Check size={13} /><span>{l}</span></li>
+          ))}
+        </ul>
+      )}
       {err && <p className="upd-err">{err}</p>}
       <div className="upd-actions">
         {busy ? (

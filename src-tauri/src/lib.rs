@@ -51,7 +51,7 @@ fn show_update_window(app: &AppHandle) {
         .shadow(true)
         .resizable(false)
         .always_on_top(true)
-        .inner_size(440.0, 360.0)
+        .inner_size(460.0, 480.0)
         .center()
         .visible(false)
         .data_directory(webview_dir(app))
