@@ -16,7 +16,15 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Pin, PinOff, ChevronsUpDown, MoreHorizontal, X, Plus, Bold, Italic, Strikethrough, Heading2,
   List, ListChecks, Highlighter, Bell, Archive, Trash2, Search, Copy, CopyPlus, Ghost, ListX,
+  Magnet, Unlink, ChevronsDownUp, ChevronsUpDown as Expand, Ban,
 } from "lucide-react";
+import { emit } from "@tauri-apps/api/event";
+
+const HL = [
+  { name: "Jaune", c: "rgba(250, 204, 21, .42)" }, { name: "Vert", c: "rgba(74, 222, 128, .38)" },
+  { name: "Bleu", c: "rgba(96, 165, 250, .40)" }, { name: "Rose", c: "rgba(244, 114, 182, .38)" },
+  { name: "Violet", c: "rgba(167, 139, 250, .42)" }, { name: "Orange", c: "rgba(251, 146, 60, .40)" },
+];
 
 function taskStats(doc: PMNode) {
   let done = 0, total = 0;
@@ -60,7 +68,7 @@ export default function NoteView({ id }: { id: string }) {
       Placeholder.configure({ placeholder: "Écris quelque chose…" }),
       Link.configure({ autolink: true, openOnClick: false }),
       Image.configure({ allowBase64: true }),
-      Highlight,
+      Highlight.configure({ multicolor: true }),
       Extension.create({
         name: "quickShortcuts",
         addKeyboardShortcuts() {
@@ -122,9 +130,12 @@ export default function NoteView({ id }: { id: string }) {
     });
     const un = listen("note-external", async () => {
       const n = await api.note(id);
-      if (n) setNote((o) => (o ? { ...o, reminder: n.reminder, color: n.color, pinned: n.pinned } : n));
+      if (n) setNote((o) => (o ? { ...o, reminder: n.reminder, color: n.color, pinned: n.pinned, group: n.group } : n));
     });
-    return () => { un.then((f) => f()); };
+    const un2 = listen<boolean>("collapse-all", (e) => {
+      if (noteRef.current && noteRef.current.collapsed !== e.payload) toggleCollapse();
+    });
+    return () => { un.then((f) => f()); un2.then((f) => f()); };
   }, [editor]);
 
   // remember geometry
@@ -138,7 +149,10 @@ export default function NoteView({ id }: { id: string }) {
       setNote((n) => (n ? { ...n, ...g } : n));
       queue(g, 600);
     };
-    const uns = [win.onMoved(geo), win.onResized(geo)];
+    // magnets: once a drag settles, let Rust snap/link this note to its neighbours
+    let snapT = 0;
+    const moved = () => { geo(); clearTimeout(snapT); snapT = window.setTimeout(() => invoke("snap_note", { id }), 220); };
+    const uns = [win.onMoved(moved), win.onResized(geo)];
     window.addEventListener("beforeunload", flush);
     return () => { uns.forEach((u) => u.then((f) => f())); };
   }, []);
@@ -166,6 +180,7 @@ export default function NoteView({ id }: { id: string }) {
       else if (key === "w") { e.preventDefault(); close(); }
       else if (key === "d" && e.shiftKey) { e.preventDefault(); togglePin(); }
       else if (key === "t" && e.shiftKey) { e.preventDefault(); invoke("reopen_last"); }
+      else if (e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); emit("collapse-all", e.key === "ArrowUp"); }
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
@@ -184,6 +199,7 @@ export default function NoteView({ id }: { id: string }) {
       <header className="bar" onMouseDown={onBarDown}>
         <div className="bar-left">
           {note.pinned ? <Pin size={13} className="pin-ind" /> : <span className="dot" />}
+          {note.group && <span className="linked" title="Aimantée à d'autres notes : elles bougent ensemble"><Magnet size={12} /></span>}
           {stats.total > 0 && <Progress {...stats} />}
           <span className="bar-date">{ago(note.updated)}</span>
           {note.collapsed && <span className="bar-title">{note.text.split("\n").find((l) => l.trim()) || "Note"}</span>}
@@ -229,13 +245,14 @@ function IconBtn(p: { title: string; onClick: () => void; children: React.ReactN
 }
 
 function Toolbar({ editor }: { editor: Editor | null }) {
+  const [hl, setHl] = useState(false);
   if (!editor) return null;
   const c = () => editor.chain().focus();
   const items: [string, React.ReactNode, () => void, boolean][] = [
     ["Gras (Ctrl+B)", <Bold size={14} />, () => c().toggleBold().run(), editor.isActive("bold")],
     ["Italique (Ctrl+I)", <Italic size={14} />, () => c().toggleItalic().run(), editor.isActive("italic")],
     ["Barré", <Strikethrough size={14} />, () => c().toggleStrike().run(), editor.isActive("strike")],
-    ["Surligner", <Highlighter size={14} />, () => c().toggleHighlight().run(), editor.isActive("highlight")],
+    ["Surligner", <Highlighter size={14} />, () => setHl((v) => !v), editor.isActive("highlight") || hl],
     ["Titre (Ctrl+T)", <Heading2 size={14} />, () => c().toggleHeading({ level: 2 }).run(), editor.isActive("heading")],
     ["Liste", <List size={14} />, () => c().toggleBulletList().run(), editor.isActive("bulletList")],
     ["Case à cocher (Ctrl+1)", <ListChecks size={14} />, () => c().toggleTaskList().run(), editor.isActive("taskList")],
@@ -243,6 +260,15 @@ function Toolbar({ editor }: { editor: Editor | null }) {
   return (
     <div className="tools-left">
       {items.map(([t, i, f, a]) => <IconBtn key={t} title={t} onClick={f} active={a}>{i}</IconBtn>)}
+      {hl && (
+        <div className="hl-pop" onMouseDown={(e) => e.preventDefault()}>
+          {HL.map((h) => (
+            <button key={h.name} title={h.name} className="hl-sw" style={{ background: h.c }}
+              onClick={() => { c().setHighlight({ color: h.c }).run(); setHl(false); }} />
+          ))}
+          <button title="Retirer le surlignage" className="hl-sw none" onClick={() => { c().unsetHighlight().run(); setHl(false); }}><Ban size={13} /></button>
+        </div>
+      )}
     </div>
   );
 }
@@ -303,7 +329,13 @@ function NoteMenu({ note, patch, onClose, id, editor, hasChecked }: { note: Note
         </div>
         <input type="datetime-local" className="dt" value={note.reminder ? toLocal(note.reminder) : ""}
           onChange={(e) => setRem(e.target.value ? new Date(e.target.value).getTime() : null)} />
+        <div className="menu-label">Toutes les notes</div>
+        <div className="rem">
+          <button className="pill" onClick={() => { emit("collapse-all", true); onClose(); }}><ChevronsDownUp size={12} /> Tout replier</button>
+          <button className="pill" onClick={() => { emit("collapse-all", false); onClose(); }}><Expand size={12} /> Tout déplier</button>
+        </div>
         <div className="sep" />
+        {note.group && <button className="mi" onClick={() => { invoke("unlink_note", { id }); onClose(); }}><Unlink size={14} /> Détacher des notes aimantées</button>}
         <button className="mi" onClick={() => patch({ ghost: !note.ghost })}>
           <Ghost size={14} /> Mode fantôme <span className={`switch sm ${note.ghost ? "on" : ""}`}><span /></span>
         </button>

@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 export type Note = {
   id: string; content: string; text: string; color: string;
   x: number; y: number; w: number; h: number;
-  pinned: boolean; collapsed: boolean; ghost: boolean; open: boolean; archived: boolean; trashed: boolean;
+  pinned: boolean; collapsed: boolean; ghost: boolean; group: string | null; open: boolean; archived: boolean; trashed: boolean;
   tags: string[]; reminder: number | null; created: number; updated: number;
 };
 export type Settings = { initialized: boolean; theme: "system" | "light" | "dark"; defaultColor: string; fontSize: number };

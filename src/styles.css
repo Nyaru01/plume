@@ -296,3 +296,15 @@ input[type="range"] { accent-color: var(--accent); width: 160px; }
 ul[data-type="taskList"] li { padding: 1px 4px; margin: 0 -4px; border-radius: 6px; transition: background .12s; }
 ul[data-type="taskList"] li:hover { background: color-mix(in srgb, var(--n-ink) 7%, transparent); }
 .menu { max-height: calc(100vh - 54px); overflow-y: auto; }
+
+/* ---------- v1.4 ---------- */
+.linked { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; color: var(--n-ink);
+  background: color-mix(in srgb, var(--n-ink) 14%, transparent); }
+.tools-left { position: relative; }
+.hl-pop { position: absolute; bottom: calc(100% + 8px); left: 60px; display: flex; gap: 6px; padding: 7px; z-index: 4;
+  background: var(--panel); border-radius: 11px; box-shadow: var(--shadow), 0 0 0 1px var(--line); animation: drop .14s ease-out; }
+.hl-sw { width: 20px; height: 20px; border-radius: 6px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.1); transition: transform .12s; }
+.hl-sw:hover { transform: scale(1.15); }
+.hl-sw.none { display: grid; place-items: center; color: var(--ink-3); background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.pill svg { vertical-align: -2px; margin-right: 3px; }
+.ProseMirror mark[style] { padding: 0 2px; border-radius: 3px; color: inherit; }

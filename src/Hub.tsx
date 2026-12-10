@@ -214,7 +214,7 @@ function SettingsPane() {
       <div className="side-label"><Keyboard size={13} /> Raccourcis</div>
       <div className="shortcuts">
         {[["Ctrl+Alt+N", "Nouvelle note (partout)"], ["Ctrl+Alt+K", "Ouvrir la recherche (partout)"], ["Ctrl+N", "Nouvelle note"], ["Ctrl+W", "Fermer la note"],
-          ["Ctrl+Maj+D", "Épingler au premier plan"], ["Double-clic barre", "Replier la note"], ["Ctrl+1", "Case à cocher"], ["Ctrl+T", "Titre"], ["Ctrl+Maj+T", "Rouvrir la dernière note fermée"], ["Ctrl+clic", "Ouvrir un lien"], ["[ ]  ·  #  ·  -", "Checklist · titre · liste"]]
+          ["Ctrl+Maj+D", "Épingler au premier plan"], ["Double-clic barre", "Replier la note"], ["Ctrl+1", "Case à cocher"], ["Ctrl+T", "Titre"], ["Ctrl+Maj+T", "Rouvrir la dernière note fermée"], ["Ctrl+Maj+↑ / ↓", "Tout replier / déplier"], ["Ctrl+clic", "Ouvrir un lien"], ["[ ]  ·  #  ·  -", "Checklist · titre · liste"]]
           .map(([k, d]) => <div key={k} className="sc"><kbd>{k}</kbd><span>{d}</span></div>)}
       </div>
       <div className="side-label"><FolderOpen size={13} /> Données</div>

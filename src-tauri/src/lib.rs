@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
+    collections::{HashMap, HashSet},
     fs,
     path::PathBuf,
     sync::{
@@ -134,6 +135,7 @@ pub struct Note {
     pub pinned: bool,
     pub collapsed: bool,
     pub ghost: bool,
+    pub group: Option<String>,
     pub open: bool,
     pub archived: bool,
     pub trashed: bool,
@@ -158,6 +160,7 @@ impl Default for Note {
             pinned: false,
             collapsed: false,
             ghost: false,
+            group: None,
             open: true,
             archived: false,
             trashed: false,
@@ -530,7 +533,7 @@ async fn duplicate_note(app: AppHandle, id: String) {
         let mut db = st.db.lock().unwrap();
         let Some(src) = db.notes.iter().find(|n| n.id == id).cloned() else { return };
         let fresh = Note::default();
-        let n = Note { id: fresh.id, created: fresh.created, updated: fresh.updated, x: src.x + 28.0, y: src.y + 28.0, reminder: None, open: true, archived: false, trashed: false, ..src };
+        let n = Note { id: fresh.id, created: fresh.created, updated: fresh.updated, x: src.x + 28.0, y: src.y + 28.0, reminder: None, group: None, open: true, archived: false, trashed: false, ..src };
         db.notes.push(n.clone());
         st.persist(&db);
         n
@@ -545,28 +548,180 @@ fn arrange(app: &AppHandle) {
     let s = m.scale_factor();
     let (ox, oy) = (m.position().x as f64 / s, m.position().y as f64 / s);
     let sh = m.size().height as f64 / s - 60.0; // keep clear of the taskbar
-    let st = app.state::<Store>();
-    let mut db = st.db.lock().unwrap();
-    let (gap, mut x, mut y, mut colw) = (16.0, ox + 24.0, oy + 24.0, 0.0f64);
-    let mut list: Vec<&mut Note> = db.notes.iter_mut().filter(|n| n.open && !n.archived && !n.trashed).collect();
-    list.sort_by_key(|n| -n.updated);
-    for n in list {
-        let h = if n.collapsed { 46.0 } else { n.h };
-        if y + h > oy + sh && y > oy + 24.0 {
-            x += colw + gap;
-            y = oy + 24.0;
-            colw = 0.0;
+    let mut moves: Vec<(String, f64, f64)> = vec![];
+    {
+        let st = app.state::<Store>();
+        let mut db = st.db.lock().unwrap();
+        let (gap, mut x, mut y, mut colw) = (16.0, ox + 24.0, oy + 24.0, 0.0f64);
+        let mut list: Vec<&mut Note> = db.notes.iter_mut().filter(|n| n.open && !n.archived && !n.trashed).collect();
+        list.sort_by_key(|n| -n.updated);
+        for n in list {
+            let h = if n.collapsed { 46.0 } else { n.h };
+            if y + h > oy + sh && y > oy + 24.0 {
+                x += colw + gap;
+                y = oy + 24.0;
+                colw = 0.0;
+            }
+            n.x = x;
+            n.y = y;
+            n.group = None; // a fresh layout breaks magnet links
+            moves.push((format!("note-{}", n.id), x, y));
+            y += h + gap;
+            colw = colw.max(n.w);
         }
-        n.x = x;
-        n.y = y;
-        if let Some(w) = app.get_webview_window(&format!("note-{}", n.id)) {
-            let _ = w.set_position(tauri::LogicalPosition::new(x, y));
+        st.persist(&db);
+    }
+    for (l, x, y) in moves {
+        place(app, &l, (x * s).round() as i32, (y * s).round() as i32);
+        if let Some(w) = app.get_webview_window(&l) {
             let _ = w.show();
         }
-        y += h + gap;
-        colw = colw.max(n.w);
+    }
+    let _ = app.emit("note-external", ());
+}
+
+// ---------------- magnets ----------------
+#[derive(Default)]
+struct Motion {
+    last: HashMap<String, (i32, i32)>,
+    expected: HashMap<String, (i32, i32)>,
+    user_moved: HashSet<String>,
+}
+#[derive(Default)]
+struct MotionState(Mutex<Motion>);
+
+/// Programmatic move: remembered so the resulting Moved event isn't mistaken for a user drag.
+fn place(app: &AppHandle, label: &str, x: i32, y: i32) {
+    if let Some(w) = app.get_webview_window(label) {
+        {
+            let st = app.state::<MotionState>();
+            let mut m = st.0.lock().unwrap();
+            m.expected.insert(label.into(), (x, y));
+            m.last.insert(label.into(), (x, y));
+        }
+        let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+}
+
+fn group_members(app: &AppHandle, id: &str) -> Vec<String> {
+    let st = app.state::<Store>();
+    let db = st.db.lock().unwrap();
+    let Some(g) = db.notes.iter().find(|n| n.id == id).and_then(|n| n.group.clone()) else { return vec![] };
+    db.notes
+        .iter()
+        .filter(|n| n.id != id && n.group.as_deref() == Some(g.as_str()) && n.open && !n.archived && !n.trashed)
+        .map(|n| format!("note-{}", n.id))
+        .collect()
+}
+
+/// A note moved: if the user dragged it, drag its magnet group along by the same delta.
+fn on_moved(app: &AppHandle, label: &str, x: i32, y: i32) {
+    let Some(id) = label.strip_prefix("note-") else { return };
+    let delta = {
+        let st = app.state::<MotionState>();
+        let mut m = st.0.lock().unwrap();
+        if m.expected.get(label) == Some(&(x, y)) {
+            m.expected.remove(label);
+            m.last.insert(label.into(), (x, y));
+            return;
+        }
+        let prev = m.last.insert(label.into(), (x, y));
+        m.user_moved.insert(label.into());
+        match prev {
+            Some((px, py)) => (x - px, y - py),
+            None => return,
+        }
+    };
+    if delta == (0, 0) {
+        return;
+    }
+    for l in group_members(app, id) {
+        let known = app.state::<MotionState>().0.lock().unwrap().last.get(&l).copied();
+        let cur = match known.or_else(|| app.get_webview_window(&l).and_then(|w| w.outer_position().ok()).map(|p| (p.x, p.y))) {
+            Some(c) => c,
+            None => continue,
+        };
+        place(app, &l, cur.0 + delta.0, cur.1 + delta.1);
+    }
+}
+
+/// After a drag: snap to the nearest neighbouring note edge and join its magnet group.
+#[tauri::command]
+async fn snap_note(app: AppHandle, id: String) {
+    let label = format!("note-{id}");
+    if !app.state::<MotionState>().0.lock().unwrap().user_moved.remove(&label) {
+        return;
+    }
+    let Some(w) = app.get_webview_window(&label) else { return };
+    let (Ok(p), Ok(s)) = (w.outer_position(), w.outer_size()) else { return };
+    let sf = w.scale_factor().unwrap_or(1.0);
+    let (t, gap) = ((24.0 * sf) as i32, (10.0 * sf) as i32);
+    let me = (p.x, p.y, s.width as i32, s.height as i32);
+    let mine = group_members(&app, &id);
+    let mut best: Option<(i32, i32, i32, String)> = None;
+    for (l, ow) in app.webview_windows() {
+        if !l.starts_with("note-") || l == label || mine.contains(&l) || !ow.is_visible().unwrap_or(false) {
+            continue;
+        }
+        let (Ok(op), Ok(os)) = (ow.outer_position(), ow.outer_size()) else { continue };
+        let o = (op.x, op.y, os.width as i32, os.height as i32);
+        let v_overlap = me.1 < o.1 + o.3 && o.1 < me.1 + me.3;
+        let h_overlap = me.0 < o.0 + o.2 && o.0 < me.0 + me.2;
+        let mut cands = vec![];
+        if v_overlap {
+            cands.push((o.0 + o.2 + gap - me.0, 0)); // to the right of it
+            cands.push((o.0 - gap - (me.0 + me.2), 0)); // to the left of it
+        }
+        if h_overlap {
+            cands.push((0, o.1 + o.3 + gap - me.1)); // below it
+            cands.push((0, o.1 - gap - (me.1 + me.3))); // above it
+        }
+        for (dx, dy) in cands {
+            let d = dx.abs() + dy.abs();
+            if d > t || best.as_ref().is_some_and(|b| d >= b.0) {
+                continue;
+            }
+            // also line the edges up when they are close
+            let (mut ax, mut ay) = (dx, dy);
+            if dy == 0 && (o.1 - me.1).abs() <= t { ay = o.1 - me.1; }
+            if dx == 0 && (o.0 - me.0).abs() <= t { ax = o.0 - me.0; }
+            best = Some((d, ax, ay, l[5..].to_string()));
+        }
+    }
+    let Some((_, dx, dy, other)) = best else { return };
+    {
+        let st = app.state::<Store>();
+        let mut db = st.db.lock().unwrap();
+        let og = db.notes.iter().find(|n| n.id == other).and_then(|n| n.group.clone());
+        let mg = db.notes.iter().find(|n| n.id == id).and_then(|n| n.group.clone());
+        let g = og.clone().or(mg.clone()).unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string()[..8].to_string());
+        for n in db.notes.iter_mut() {
+            if n.id == id || n.id == other || (mg.is_some() && n.group == mg) || (og.is_some() && n.group == og) {
+                n.group = Some(g.clone());
+            }
+        }
+        st.persist(&db);
+    }
+    if dx != 0 || dy != 0 {
+        // not registered as "expected": the group follows through on_moved
+        let _ = w.set_position(tauri::PhysicalPosition::new(me.0 + dx, me.1 + dy));
+    }
+    let _ = app.emit("note-external", ());
+}
+
+#[tauri::command]
+fn unlink_note(app: AppHandle, st: S, id: String) {
+    let mut db = st.db.lock().unwrap();
+    let Some(g) = db.notes.iter().find(|n| n.id == id).and_then(|n| n.group.clone()) else { return };
+    for n in db.notes.iter_mut().filter(|n| n.id == id) {
+        n.group = None;
+    }
+    let rest: Vec<usize> = db.notes.iter().enumerate().filter(|(_, n)| n.group.as_deref() == Some(g.as_str())).map(|(i, _)| i).collect();
+    if rest.len() == 1 {
+        db.notes[rest[0]].group = None; // a group of one is no group
     }
     st.persist(&db);
+    let _ = app.emit("note-external", ());
 }
 
 #[tauri::command]
@@ -738,6 +893,7 @@ pub fn run() {
             import_legacy(&dir);
             backup(&dir);
             app.manage(PendingUpdate::default());
+            app.manage(MotionState::default());
             app.manage(Store::load(dir));
             build_tray(&h)?;
             let gs = h.global_shortcut();
@@ -780,11 +936,16 @@ pub fn run() {
             reminder_loop(h);
             Ok(())
         })
+        .on_window_event(|w, e| {
+            if let tauri::WindowEvent::Moved(p) = e {
+                on_moved(w.app_handle(), w.label(), p.x, p.y);
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_notes, get_note, update_note, new_note, open_note, set_note_state, delete_note,
             empty_trash, show_hub_cmd, show_all_cmd, hide_all_cmd, get_settings, set_settings,
             get_autostart, set_autostart, fx_enabled, data_dir, check_update, pending_update, install_update,
-            reopen_last, duplicate_note, arrange_notes
+            reopen_last, duplicate_note, arrange_notes, snap_note, unlink_note
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de Plume")
