@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 export type Mood = "idle" | "happy" | "sleepy";
 
-const TIPS = [
+export const TIPS = [
   "Ctrl+Alt+N crée une note où que tu sois.",
   "Approche deux notes : elles s'aimantent et bougent ensemble.",
   "Ctrl+1 ajoute une case à cocher.",
@@ -14,15 +14,16 @@ const TIPS = [
 ];
 
 /** Plumo, the little feather-tuft mascot. Click it for a tip. */
-export default function Mascot({ mood, size = 64 }: { mood: Mood; size?: number }) {
+export default function Mascot({ mood, size = 64, onPoke }: { mood: Mood; size?: number; onPoke?: () => void }) {
   const [tip, setTip] = useState(() => Math.floor(Math.random() * TIPS.length));
   const [hop, setHop] = useState(false);
-  const [say, setSay] = useState(true);
+  const [say, setSay] = useState(!onPoke);
   useEffect(() => { const t = setTimeout(() => setSay(false), 7000); return () => clearTimeout(t); }, [tip]);
 
   const poke = () => {
     setHop(true);
     setTimeout(() => setHop(false), 500);
+    if (onPoke) { onPoke(); return; }
     setTip((t) => (t + 1) % TIPS.length);
     setSay(true);
   };

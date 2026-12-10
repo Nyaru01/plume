@@ -8,10 +8,14 @@ import {
 import { getVersion } from "@tauri-apps/api/app";
 import { RefreshCw, LayoutGrid } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { api, COLORS, Note, Settings, norm, ago, fmtDate, updates, projects as projApi, Project, PROJECT_COLORS, ai, AiStatus } from "./api";
+import { api, COLORS, Note, Settings, norm, ago, fmtDate, updates, projects as projApi, Project, PROJECT_COLORS, ai, AiStatus, backups, BackupInfo, setPlumo } from "./api";
 import { emit } from "@tauri-apps/api/event";
 import { FolderKanban, Monitor } from "lucide-react";
 import { PlumoIcon, AiSetup } from "./Ai";
+import { Pick, PickOption } from "./Pick";
+import { save as saveDialog, open as openDialog, ask } from "@tauri-apps/plugin-dialog";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { Download, Upload, Save } from "lucide-react";
 import Mascot, { Mood } from "./Mascot";
 
 const openTasks = (n: Note) => (n.content.match(/data-checked="false"/g) ?? []).length;
@@ -28,6 +32,13 @@ export default function Hub() {
   const [notes, setNotes] = useState<Note[]>([]);
   const [tab, setTab] = useState<Tab>("notes");
   const [q, setQ] = useState("");
+  const [over, setOver] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const moveTo = async (id: string, patch: Partial<Note>, state?: { archived?: boolean; trashed?: boolean }) => {
+    if (state) await api.setState(id, state);
+    if (Object.keys(patch).length) await api.update(id, patch);
+    load();
+  };
   const [sort, setSortS] = useState<Sort>(() => (localStorage.getItem("plume.sort") as Sort) || "updated");
   const setSort = (s: Sort) => { setSortS(s); localStorage.setItem("plume.sort", s); };
   const [tag, setTag] = useState<string | null>(null);
@@ -112,10 +123,10 @@ export default function Hub() {
       </header>
 
       <div className="hub-main">
-        <nav className="side">
-          <SideItem icon={<StickyNote size={16} />} label="Notes" n={count("notes")} on={tab === "notes" && !tag && !proj} click={() => pick("notes")} />
-          <SideItem icon={<Archive size={16} />} label="Archives" n={count("archive")} on={tab === "archive"} click={() => pick("archive")} />
-          <SideItem icon={<Trash2 size={16} />} label="Corbeille" n={count("trash")} on={tab === "trash"} click={() => pick("trash")} />
+        <nav className={`side ${dragging ? "dragging" : ""}`}>
+          <SideItem icon={<StickyNote size={16} />} label="Notes" n={count("notes")} on={tab === "notes" && !tag && !proj} click={() => pick("notes")} drop={dropTarget("notes", over, setOver, (id) => moveTo(id, { project: null }, { archived: false, trashed: false }))} />
+          <SideItem icon={<Archive size={16} />} label="Archives" n={count("archive")} on={tab === "archive"} click={() => pick("archive")} drop={dropTarget("archive", over, setOver, (id) => moveTo(id, {}, { archived: true }))} />
+          <SideItem icon={<Trash2 size={16} />} label="Corbeille" n={count("trash")} on={tab === "trash"} click={() => pick("trash")} drop={dropTarget("trash", over, setOver, (id) => moveTo(id, {}, { trashed: true }))} />
           <div className="side-tags">
             <div className="side-label with-act">
               <span><FolderKanban size={13} /> Projets</span>
@@ -123,7 +134,7 @@ export default function Hub() {
             </div>
             {projs.map((p) => (
               <div key={p.id} className={`proj-row ${proj === p.id ? "on" : ""}`}>
-                <button className="side-item" onClick={() => pick("notes", null, proj === p.id ? null : p.id)}>
+                <button className="side-item" onClick={() => pick("notes", null, proj === p.id ? null : p.id)} {...dropTarget(p.id, over, setOver, (id) => moveTo(id, { project: p.id }))}>
                   <span className="proj-dot" style={{ background: p.color }} />
                   <span className="side-text">{p.name}</span>
                   <span className="count">{active.filter((n) => n.project === p.id).length}</span>
@@ -172,18 +183,14 @@ export default function Hub() {
                       {list.length} note{list.length > 1 ? "s" : ""}
                       {tab === "notes" && <> · <span className="open-dot" /> {openCount} ouverte{openCount > 1 ? "s" : ""} sur le bureau</>}
                     </span>
-                    <label className="sort-sel" title="Trier les notes">
-                      <ArrowUpDown size={13} />
-                      <select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
-                        {(Object.keys(SORTS) as Sort[]).map((k) => <option key={k} value={k}>{SORTS[k].label}</option>)}
-                      </select>
-                    </label>
+                    <Pick title="Trier les notes" icon={<ArrowUpDown size={13} />} value={sort} onChange={(v) => setSort(v as Sort)}
+                      options={(Object.keys(SORTS) as Sort[]).map((k) => ({ value: k, label: SORTS[k].label }))} />
                   </div>
                   {groups.map((g, gi) => (
                     <section key={g.label || gi}>
                       {g.label && <div className="grp-label">{g.label}<span>{g.items.length}</span></div>}
                       <div className="grid">
-                        {g.items.map((n) => <Card key={n.id} n={n} tab={tab} i={list.indexOf(n)} sort={sort} project={projs.find((p) => p.id === n.project)} />)}
+                        {g.items.map((n) => <Card key={n.id} n={n} tab={tab} i={list.indexOf(n)} sort={sort} project={projs.find((p) => p.id === n.project)} onDrag={(on) => { setDragging(on); if (!on) setOver(null); }} />)}
                       </div>
                     </section>
                   ))}
@@ -242,9 +249,21 @@ export function Logo({ size = 24 }: { size?: number }) {
   );
 }
 
-function SideItem(p: { icon: React.ReactNode; label: string; n?: number; on?: boolean; click: () => void }) {
+/* ---------- glisser-déposer des cartes ---------- */
+const DND = "application/x-plume-note";
+let dragId: string | null = null;
+function dropTarget(key: string, over: string | null, setOver: (k: string | null) => void, onDrop: (id: string) => void) {
+  return {
+    "data-drop": over === key ? "over" : undefined,
+    onDragOver: (e: React.DragEvent) => { if (dragId) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (over !== key) setOver(key); } },
+    onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null); },
+    onDrop: (e: React.DragEvent) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData(DND) || dragId; if (id) onDrop(id); },
+  };
+}
+
+function SideItem(p: { icon: React.ReactNode; label: string; n?: number; on?: boolean; click: () => void; drop?: object }) {
   return (
-    <button className={`side-item ${p.on ? "on" : ""}`} onClick={p.click}>
+    <button className={`side-item ${p.on ? "on" : ""}`} onClick={p.click} {...p.drop}>
       {p.icon}<span className="side-text">{p.label}</span>{p.n !== undefined && <span className="count">{p.n}</span>}
     </button>
   );
@@ -275,11 +294,13 @@ function groupByDate(list: Note[], sort: Sort): { label: string | null; items: N
   return out;
 }
 
-function Card({ n, tab, i, sort, project }: { n: Note; tab: Tab; i: number; sort: Sort; project?: Project }) {
+function Card({ n, tab, i, sort, project, onDrag }: { n: Note; tab: Tab; i: number; sort: Sort; project?: Project; onDrag: (on: boolean) => void }) {
   const stop = (f: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); f(); };
   return (
     <div className={`card ${n.open && tab === "notes" ? "is-open" : tab === "notes" ? "is-closed" : ""}`} data-color={n.color} style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }}
-      onClick={() => tab !== "trash" && api.open(n.id)}>
+      onClick={() => tab !== "trash" && api.open(n.id)} draggable
+      onDragStart={(e) => { dragId = n.id; e.dataTransfer.setData(DND, n.id); e.dataTransfer.effectAllowed = "move"; onDrag(true); }}
+      onDragEnd={() => { dragId = null; onDrag(false); }}>
       <div className="card-body" dangerouslySetInnerHTML={{ __html: n.content || "<p class='muted'>Note vide</p>" }} />
       <div className="card-foot">
         <div className="card-meta">
@@ -331,6 +352,9 @@ function SettingsPane() {
       <Row title="Lancer au démarrage de Windows" sub="Tes notes réapparaissent à chaque ouverture de session.">
         <button className={`switch ${auto ? "on" : ""}`} onClick={() => { api.setAutostart(!auto); setAuto(!auto); }}><span /></button>
       </Row>
+      <Row title="Plumo sur le bureau" sub="La mascotte reste près de tes notes : nouvelle note, recherche, rangement en un clic.">
+        <button className={`switch ${s.showPlumo !== false ? "on" : ""}`} onClick={() => { const on = s.showPlumo === false; setS({ ...s, showPlumo: on }); setPlumo(on); }}><span /></button>
+      </Row>
       <Row title="Thème" sub="Suit Windows par défaut.">
         <div className="seg">
           {(["system", "light", "dark"] as const).map((t) => (
@@ -356,8 +380,8 @@ function SettingsPane() {
           ["Ctrl+Maj+D", "Épingler au premier plan"], ["Double-clic barre", "Replier la note"], ["Ctrl+1", "Case à cocher"], ["Ctrl+T", "Titre"], ["Ctrl+Maj+T", "Rouvrir la dernière note fermée"], ["Ctrl+Maj+↑ / ↓", "Tout replier / déplier"], ["Ctrl+clic", "Ouvrir un lien"], ["[ ]  ·  #  ·  -", "Checklist · titre · liste"]]
           .map(([k, d]) => <div key={k} className="sc"><kbd>{k}</kbd><span>{d}</span></div>)}
       </div>
-      <div className="side-label"><FolderOpen size={13} /> Données</div>
-      <p className="muted small">Notes et sauvegardes quotidiennes : <code>{dir}</code></p>
+      <div className="side-label"><FolderOpen size={13} /> Sauvegarde de mes notes</div>
+      <BackupPane dir={dir} />
       <div className="side-label"><RefreshCw size={13} /> Mises à jour</div>
       <UpdateRow />
     </div>
@@ -365,6 +389,76 @@ function SettingsPane() {
 }
 
 
+
+function BackupPane({ dir }: { dir: string }) {
+  const [list, setList] = useState<BackupInfo[]>([]);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const refresh = () => backups.list().then(setList);
+  useEffect(() => { refresh(); }, []);
+  const say = (ok: boolean, text: string) => setMsg({ ok, text });
+  const today = new Date().toISOString().slice(0, 10);
+
+  const doExport = async () => {
+    const path = await saveDialog({ title: "Exporter mes notes", defaultPath: `Plume-notes-${today}.json`, filters: [{ name: "Sauvegarde Plume", extensions: ["json"] }] });
+    if (!path) return;
+    try { const n = await backups.exportTo(path); say(true, `${n} notes exportées dans ${path}`); } catch (e) { say(false, String(e)); }
+  };
+  const doImport = async () => {
+    const path = await openDialog({ title: "Importer des notes", multiple: false, filters: [{ name: "Sauvegarde Plume", extensions: ["json"] }] });
+    if (!path || Array.isArray(path)) return;
+    try {
+      const [added, updated] = await backups.importFrom(path);
+      say(true, added + updated === 0 ? "Rien de nouveau : toutes ces notes sont déjà là." : `${added} note${added > 1 ? "s" : ""} ajoutée${added > 1 ? "s" : ""}, ${updated} mise${updated > 1 ? "s" : ""} à jour. Elles sont dans le hub (fermées).`);
+    } catch (e) { say(false, String(e)); }
+  };
+  const doNow = async () => { try { await backups.now(); say(true, "Copie de sécurité créée."); refresh(); } catch (e) { say(false, String(e)); } };
+  const doRestore = async (b: BackupInfo) => {
+    const ok = await ask(`Remplacer toutes tes notes actuelles par la sauvegarde du ${fmtDate(b.date)} (${b.notes} notes) ?\n\nTes notes actuelles sont d'abord mises de côté dans une copie de sécurité.`, { title: "Restaurer une sauvegarde", kind: "warning", okLabel: "Restaurer", cancelLabel: "Annuler" });
+    if (!ok) return;
+    try { const n = await backups.restore(b.name); say(true, `Sauvegarde restaurée : ${n} notes.`); refresh(); } catch (e) { say(false, String(e)); }
+  };
+  const label = (b: BackupInfo) => b.name.startsWith("manuelle") ? "Manuelle" : b.name.startsWith("avant-restauration") ? "Avant restauration" : "Automatique";
+
+  return (
+    <div className="backup">
+      <p className="muted small">
+        Tout est enregistré automatiquement, à chaque frappe, dans <code>{dir}</code>.
+        Une copie de sécurité est faite chaque jour (les 10 dernières sont gardées). Pour changer de PC ou garder une copie ailleurs (clé USB, OneDrive…), exporte tes notes puis importe le fichier sur l'autre PC.
+      </p>
+      <div className="backup-acts">
+        <button className="pill primary" onClick={doExport}><Download size={13} /> Exporter mes notes…</button>
+        <button className="pill" onClick={doImport}><Upload size={13} /> Importer…</button>
+        <button className="pill" onClick={doNow}><Save size={13} /> Copie de sécurité maintenant</button>
+        <button className="pill ghost" onClick={() => revealItemInDir(dir + "\\notes.json")}><FolderOpen size={13} /> Ouvrir le dossier</button>
+      </div>
+      {msg && <div className={`backup-msg ${msg.ok ? "ok" : "ko"}`}>{msg.text}</div>}
+      {list.length > 0 && (
+        <div className="backup-list">
+          {list.map((b) => (
+            <div key={b.name} className="backup-row">
+              <span className="backup-kind">{label(b)}</span>
+              <span>{fmtDate(b.date)}</span>
+              <span className="muted">{b.notes} notes · {(b.size / 1024).toFixed(0)} Ko</span>
+              <button className="pill ghost sm" onClick={() => doRestore(b)}><RotateCcw size={12} /> Restaurer</button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Only the models tested with Plume are offered; anything else appears only if nothing tested is installed. */
+const CURATED: PickOption[] = [
+  { value: "qwen3:4b-instruct", label: "Qwen 3 4B", hint: "Rapide · recommandé" },
+  { value: "ministral-3:8b", label: "Ministral 3 8B", hint: "Meilleure rédaction · plus lent" },
+];
+function modelOptions(installed: string[], current: string): PickOption[] {
+  const tag = (m: string) => (m.includes(":") ? m : m + ":latest");
+  const mine = CURATED.filter((c) => installed.some((m) => tag(m) === tag(c.value)));
+  if (mine.length) return mine;
+  return installed.filter((m) => m === current || installed.length < 4).map((m) => ({ value: m, label: m }));
+}
 function AiRow() {
   const [st, setSt] = useState<AiStatus | null>(null);
   const load = () => { setSt(null); ai.status().then(setSt); };
@@ -376,9 +470,7 @@ function AiRow() {
     <>
       <Row title="Assistant IA (Ollama)" sub={sub}>
         {st?.ok && st.models.length > 0 ? (
-          <select className="set-ai-select" value={st.model} onChange={(e) => { api.setSettings({ aiModel: e.target.value }); setSt({ ...st, model: e.target.value }); }}>
-            {st.models.map((m) => <option key={m} value={m}>{m}</option>)}
-          </select>
+          <Pick value={st.model} options={modelOptions(st.models, st.model)} onChange={(v) => { api.setSettings({ aiModel: v }); setSt({ ...st, model: v }); }} />
         ) : <button className="pill" onClick={load} disabled={!st}>Actualiser</button>}
       </Row>
       <div className="set-ai-setup"><AiSetup status={st} onChange={setSt} /></div>

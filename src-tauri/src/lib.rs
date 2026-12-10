@@ -183,11 +183,14 @@ pub struct Settings {
     pub font_size: u32,
     pub ai_url: String,
     pub ai_model: String,
+    pub show_plumo: bool,
+    pub plumo_x: f64,
+    pub plumo_y: f64,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { initialized: false, theme: "system".into(), default_color: "paper".into(), font_size: 15, ai_url: String::new(), ai_model: String::new() }
+        Settings { initialized: false, theme: "system".into(), default_color: "paper".into(), font_size: 15, ai_url: String::new(), ai_model: String::new(), show_plumo: true, plumo_x: -1.0, plumo_y: -1.0 }
     }
 }
 
@@ -341,6 +344,7 @@ fn open_note_window(app: &AppHandle, n: &Note) {
         .min_inner_size(200.0, 46.0)
         .position(x, y)
         .always_on_top(n.pinned)
+        .disable_drag_drop_handler()
         .visible(false)
         .data_directory(webview_dir(app))
         .build()
@@ -365,6 +369,7 @@ fn show_hub(app: &AppHandle) {
         .shadow(true)
         .inner_size(1060.0, 760.0)
         .min_inner_size(600.0, 440.0)
+        .disable_drag_drop_handler()
         .center()
         .visible(false)
         .data_directory(webview_dir(app))
@@ -835,12 +840,196 @@ fn fx_enabled() -> bool {
     FX.load(Ordering::Relaxed)
 }
 
+
+// ---------- Sauvegardes : export, import, restauration ----------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupInfo {
+    name: String,
+    date: i64,
+    notes: usize,
+    size: u64,
+}
+
+fn read_db(path: &std::path::Path) -> Result<Db, String> {
+    let s = fs::read_to_string(path).map_err(|e| format!("Lecture impossible : {e}"))?;
+    let s = s.trim_start_matches('\u{feff}');
+    // accepte une sauvegarde complète ou une simple liste de notes
+    serde_json::from_str::<Db>(s)
+        .or_else(|_| serde_json::from_str::<Vec<Note>>(s).map(|notes| Db { notes, ..Default::default() }))
+        .map_err(|_| "Ce fichier n'est pas une sauvegarde Plume.".to_string())
+}
+
+#[tauri::command]
+fn list_backups(st: S) -> Vec<BackupInfo> {
+    let bdir = st.dir.join("backups");
+    let mut out: Vec<BackupInfo> = fs::read_dir(&bdir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.path().extension().map(|x| x == "json").unwrap_or(false))
+                .map(|e| {
+                    let p = e.path();
+                    let meta = e.metadata().ok();
+                    let date = meta.as_ref().and_then(|m| m.modified().ok())
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_millis() as i64).unwrap_or(0);
+                    BackupInfo {
+                        name: p.file_name().unwrap().to_string_lossy().into(),
+                        date,
+                        notes: read_db(&p).map(|d| d.notes.iter().filter(|n| !n.trashed).count()).unwrap_or(0),
+                        size: meta.map(|m| m.len()).unwrap_or(0),
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by(|a, b| b.date.cmp(&a.date));
+    out
+}
+
+/// Enregistre toutes les notes, projets compris, dans un fichier choisi par l'utilisateur.
+#[tauri::command]
+fn export_notes(st: S, path: String) -> Result<usize, String> {
+    let db = st.db.lock().unwrap();
+    let s = serde_json::to_string_pretty(&*db).map_err(|e| e.to_string())?;
+    fs::write(&path, s).map_err(|e| format!("Écriture impossible : {e}"))?;
+    Ok(db.notes.len())
+}
+
+/// Ajoute les notes d'un fichier : les nouvelles sont créées, les plus récentes remplacent les anciennes.
+#[tauri::command]
+fn import_notes(app: AppHandle, st: S, path: String) -> Result<(usize, usize), String> {
+    let other = read_db(std::path::Path::new(&path))?;
+    let (mut added, mut updated) = (0, 0);
+    {
+        let mut db = st.db.lock().unwrap();
+        for mut n in other.notes {
+            n.open = false;
+            n.group = None;
+            match db.notes.iter_mut().find(|m| m.id == n.id) {
+                Some(m) if n.updated > m.updated => { n.open = m.open; *m = n; updated += 1; }
+                Some(_) => {}
+                None => { db.notes.push(n); added += 1; }
+            }
+        }
+        for p in other.projects {
+            if !db.projects.iter().any(|q| q.id == p.id) {
+                db.projects.push(p);
+            }
+        }
+        st.persist(&db);
+    }
+    let _ = app.emit("notes-changed", ());
+    let _ = app.emit("note-external", ());
+    Ok((added, updated))
+}
+
+/// Remplace les notes par une sauvegarde automatique (l'état actuel est d'abord sauvegardé).
+#[tauri::command]
+fn restore_backup(app: AppHandle, st: S, name: String) -> Result<usize, String> {
+    if name.contains(['/', '\\']) || name.contains("..") {
+        return Err("Nom invalide".into());
+    }
+    let bdir = st.dir.join("backups");
+    let other = read_db(&bdir.join(&name))?;
+    let _ = fs::copy(st.dir.join("notes.json"), bdir.join(format!("avant-restauration-{}.json", now())));
+    for (label, w) in app.webview_windows() {
+        if label.starts_with("note-") {
+            let _ = w.close();
+        }
+    }
+    let n = other.notes.len();
+    {
+        let mut db = st.db.lock().unwrap();
+        db.notes = other.notes;
+        db.projects = other.projects;
+        st.persist(&db);
+    }
+    show_all(&app);
+    let _ = app.emit("notes-changed", ());
+    Ok(n)
+}
+
+#[tauri::command]
+fn backup_now(st: S) -> Result<String, String> {
+    let bdir = st.dir.join("backups");
+    fs::create_dir_all(&bdir).map_err(|e| e.to_string())?;
+    let name = format!("manuelle-{}.json", now());
+    fs::copy(st.dir.join("notes.json"), bdir.join(&name)).map_err(|e| e.to_string())?;
+    Ok(name)
+}
+
+// ---------- Plumo sur le bureau ----------
+
+pub struct TrayPlumo(CheckMenuItem<tauri::Wry>);
+
+const PLUMO_W: f64 = 92.0;
+const PLUMO_H: f64 = 100.0;
+
+fn open_plumo(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("plumo") {
+        let _ = w.show();
+        return;
+    }
+    let (mut x, mut y) = {
+        let st = app.state::<Store>();
+        let s = &st.db.lock().unwrap().settings;
+        (s.plumo_x, s.plumo_y)
+    };
+    if x < 0.0 || y < 0.0 || !on_screen(app, x, y) {
+        // par défaut : en bas à droite de l'écran principal, au-dessus de la barre des tâches
+        if let Ok(Some(m)) = app.primary_monitor() {
+            let sc = m.scale_factor();
+            let sz = m.size();
+            x = sz.width as f64 / sc - PLUMO_W - 40.0;
+            y = sz.height as f64 / sc - PLUMO_H - 90.0;
+        } else {
+            x = 1200.0;
+            y = 700.0;
+        }
+    }
+    let _ = WebviewWindowBuilder::new(app, "plumo", WebviewUrl::App("index.html".into()))
+        .title("Plumo")
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .skip_taskbar(true)
+        .inner_size(PLUMO_W, PLUMO_H)
+        .position(x, y)
+        .visible(false)
+        .data_directory(webview_dir(app))
+        .build();
+}
+
+fn set_plumo_state(app: &AppHandle, on: bool) {
+    {
+        let st = app.state::<Store>();
+        let mut db = st.db.lock().unwrap();
+        db.settings.show_plumo = on;
+        st.persist(&db);
+    }
+    if on {
+        open_plumo(app);
+    } else if let Some(w) = app.get_webview_window("plumo") {
+        let _ = w.close();
+    }
+    if let Some(t) = app.try_state::<TrayPlumo>() {
+        let _ = t.0.set_checked(on);
+    }
+    let _ = app.emit("settings-changed", ());
+}
+
+#[tauri::command]
+fn set_plumo(app: AppHandle, on: bool) {
+    set_plumo_state(&app, on);
+}
 // ---------- IA locale (Ollama) ----------
 
-/// Modèle par défaut (bon en français, ~7 s par action même sans carte graphique) et repli pour les PC à très peu de mémoire.
-/// Testé : Qwen 3 1.7B fait trop d'erreurs en français, on ne le garde qu'en dernier recours.
+/// Modèle par défaut (testé : bon en français, quelques secondes par action même sans carte graphique).
+/// Option qualité : Ministral 3 8B. Qwen 3 1.7B a été écarté (trop d'erreurs en français).
 const AI_STANDARD: (&str, &str, f32) = ("qwen3:4b-instruct", "Qwen 3 4B", 2.5);
-const AI_LIGHT: (&str, &str, f32) = ("qwen3:1.7b", "Qwen 3 1.7B", 1.4);
 
 fn total_ram_gb() -> f32 {
     #[cfg(windows)]
@@ -856,9 +1045,7 @@ fn total_ram_gb() -> f32 {
 }
 
 fn recommended() -> (&'static str, &'static str, f32) {
-    let ram = total_ram_gb();
-    // 0 = inconnu : on reste sur le modèle standard
-    if ram > 0.0 && ram < 6.0 { AI_LIGHT } else { AI_STANDARD }
+    AI_STANDARD
 }
 
 fn ai_base(st: &S) -> (String, String) {
@@ -895,7 +1082,6 @@ fn choose(models: &[String], wanted: &str) -> Option<String> {
     (!wanted.is_empty()).then(|| has(wanted)).flatten()
         .or_else(|| has(rec))
         .or_else(|| has(AI_STANDARD.0))
-        .or_else(|| has(AI_LIGHT.0))
         .or_else(|| models.iter().find(|m| m.starts_with("qwen3")).cloned())
         .or_else(|| models.first().cloned())
 }
@@ -1051,10 +1237,13 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let auto_i = CheckMenuItem::with_id(app, "auto", "Lancer au démarrage", true, on, None::<&str>)?;
     let upd_i = MenuItem::with_id(app, "update", "Rechercher des mises à jour", true, None::<&str>)?;
     let arr_i = MenuItem::with_id(app, "arrange", "Ranger les notes", true, None::<&str>)?;
+    let plumo_on = app.state::<Store>().db.lock().unwrap().settings.show_plumo;
+    let plumo_i = CheckMenuItem::with_id(app, "plumo", "Plumo sur le bureau", true, plumo_on, None::<&str>)?;
+    app.manage(TrayPlumo(plumo_i.clone()));
     let quit_i = MenuItem::with_id(app, "quit", "Quitter", true, None::<&str>)?;
     let s1 = PredefinedMenuItem::separator(app)?;
     let s2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&new_i, &hub_i, &s1, &show_i, &hide_i, &arr_i, &s2, &auto_i, &upd_i, &quit_i])?;
+    let menu = Menu::with_items(app, &[&new_i, &hub_i, &s1, &show_i, &hide_i, &arr_i, &plumo_i, &s2, &auto_i, &upd_i, &quit_i])?;
     let auto_c = auto_i.clone();
     TrayIconBuilder::with_id("main")
         .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
@@ -1089,6 +1278,10 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 });
             }
             "arrange" => arrange(app),
+            "plumo" => {
+                let on = !app.state::<Store>().db.lock().unwrap().settings.show_plumo;
+                set_plumo_state(app, on);
+            }
             "quit" => app.exit(0),
             _ => {}
         })
@@ -1140,6 +1333,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -1188,6 +1382,9 @@ pub fn run() {
                 let _ = h.autolaunch().enable();
             }
             show_all(&h);
+            if h.state::<Store>().db.lock().unwrap().settings.show_plumo {
+                open_plumo(&h);
+            }
             let autostart = std::env::args().any(|a| a == "--autostart");
             let any_open = h.webview_windows().keys().any(|l| l.starts_with("note-"));
             if !autostart && !any_open {
@@ -1215,7 +1412,8 @@ pub fn run() {
             get_autostart, set_autostart, fx_enabled, data_dir, check_update, pending_update, install_update,
             reopen_last, duplicate_note, arrange_notes, snap_note, unlink_note,
             get_projects, save_project, delete_project, focus_project,
-            ai_status, ai_warmup, ai_run, ai_pull
+            ai_status, ai_warmup, ai_run, ai_pull,
+            list_backups, export_notes, import_notes, restore_backup, backup_now, set_plumo
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de Plume")

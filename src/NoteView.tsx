@@ -9,6 +9,7 @@ import Image from "@tiptap/extension-image";
 import Highlight from "@tiptap/extension-highlight";
 import { TextSelection } from "@tiptap/pm/state";
 import { Node as PMNode } from "@tiptap/pm/model";
+import { EditorView } from "@tiptap/pm/view";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
@@ -122,14 +123,18 @@ export default function NoteView({ id }: { id: string }) {
         return false;
       },
       handlePaste: (view, e) => {
-        const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
-        if (!file) return false;
-        const r = new FileReader();
-        r.onload = () => {
-          const node = view.state.schema.nodes.image.create({ src: r.result });
-          view.dispatch(view.state.tr.replaceSelectionWith(node));
-        };
-        r.readAsDataURL(file);
+        const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+        if (!files.length) return false;
+        insertImages(view, files);
+        return true;
+      },
+      handleDrop: (view, e, _slice, moved) => {
+        if (moved) return false;
+        const files = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+        if (!files.length) return false;
+        e.preventDefault();
+        const pos = view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos;
+        insertImages(view, files, pos);
         return true;
       },
     },
@@ -389,4 +394,34 @@ function NoteMenu({ note, patch, onClose, id, editor, hasChecked, projs }: { not
       </div>
     </>
   );
+}
+
+/** Shrinks an image so notes stay light (max 1400 px, WebP), then inserts it at pos or at the cursor. */
+async function insertImages(view: EditorView, files: File[], pos?: number) {
+  for (const f of files) {
+    const src = await shrink(f).catch(() => null);
+    if (!src) continue;
+    const node = view.state.schema.nodes.image.create({ src });
+    const tr = pos !== undefined ? view.state.tr.insert(pos, node) : view.state.tr.replaceSelectionWith(node);
+    view.dispatch(tr.scrollIntoView());
+    if (pos !== undefined) pos += node.nodeSize;
+  }
+}
+
+function shrink(f: File, max = 1400): Promise<string> {
+  return new Promise((ok, ko) => {
+    const url = URL.createObjectURL(f);
+    const img = new window.Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * k);
+      c.height = Math.round(img.height * k);
+      c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+      ok(f.type === "image/gif" && k === 1 ? "" : c.toDataURL("image/webp", 0.85));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); ko(new Error("image illisible")); };
+    img.src = url;
+  }).then((s) => (s as string) || new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(r.result as string); r.readAsDataURL(f); }));
 }

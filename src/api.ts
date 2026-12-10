@@ -6,7 +6,7 @@ export type Note = {
   pinned: boolean; collapsed: boolean; ghost: boolean; group: string | null; project: string | null; open: boolean; archived: boolean; trashed: boolean;
   tags: string[]; reminder: number | null; created: number; updated: number;
 };
-export type Settings = { initialized: boolean; theme: "system" | "light" | "dark"; defaultColor: string; fontSize: number; aiUrl?: string; aiModel?: string };
+export type Settings = { initialized: boolean; theme: "system" | "light" | "dark"; defaultColor: string; fontSize: number; aiUrl?: string; aiModel?: string; showPlumo?: boolean; plumoX?: number; plumoY?: number };
 
 export const api = {
   notes: () => invoke<Note[]>("get_notes"),
@@ -88,3 +88,13 @@ export const ai = {
   pull: (model: string) => invoke<void>("ai_pull", { model }),
   run: (req: string, guide: string, task: string, text: string) => invoke<string>("ai_run", { req, guide, task, text }),
 };
+
+export type BackupInfo = { name: string; date: number; notes: number; size: number };
+export const backups = {
+  list: () => invoke<BackupInfo[]>("list_backups"),
+  exportTo: (path: string) => invoke<number>("export_notes", { path }),
+  importFrom: (path: string) => invoke<[number, number]>("import_notes", { path }),
+  restore: (name: string) => invoke<number>("restore_backup", { name }),
+  now: () => invoke<string>("backup_now"),
+};
+export const setPlumo = (on: boolean) => invoke("set_plumo", { on });

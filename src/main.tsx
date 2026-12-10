@@ -1,3 +1,4 @@
+import PlumoDesk from "./PlumoDesk";
 import "@fontsource-variable/inter";
 import "./styles.css";
 import { createRoot } from "react-dom/client";
@@ -24,6 +25,6 @@ window.addEventListener("contextmenu", (e) => {
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applySettings);
   setTimeout(async () => { if (await api.fx()) document.documentElement.classList.add("fx"); }, 30);
   createRoot(document.getElementById("root")!).render(
-    label === "hub" ? <Hub /> : label === "update" ? <UpdateView /> : <NoteView id={label.replace(/^note-/, "")} />
+    label === "hub" ? <Hub /> : label === "update" ? <UpdateView /> : label === "plumo" ? <PlumoDesk /> : <NoteView id={label.replace(/^note-/, "")} />
   );
 })();
