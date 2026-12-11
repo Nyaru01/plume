@@ -8,7 +8,7 @@ import {
 import { getVersion } from "@tauri-apps/api/app";
 import { RefreshCw, LayoutGrid, Square, Copy, Pencil } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { api, COLORS, Note, Settings, norm, ago, fmtDate, updates, projects as projApi, Project, PROJECT_COLORS, ai, AiStatus, backups, BackupInfo, setPlumo, sync, SyncInfo, isLate, lateBy, taskCounts } from "./api";
+import { api, COLORS, Note, Settings, norm, ago, fmtDate, updates, projects as projApi, Project, PROJECT_COLORS, ai, AiStatus, backups, BackupInfo, setPlumo, sync, SyncInfo, isLate, lateBy, taskCounts, searchWords, snippet } from "./api";
 import { emit } from "@tauri-apps/api/event";
 import { FolderKanban, Monitor } from "lucide-react";
 import { PlumoIcon, AiSetup } from "./Ai";
@@ -67,15 +67,26 @@ export default function Hub() {
   }, []);
 
   const list = useMemo(() => {
-    const nq = norm(q.trim());
+    const words = searchWords(q);
     return notes
       .filter((n) => (tab === "trash" ? n.trashed : tab === "archive" ? n.archived && !n.trashed : !n.archived && !n.trashed))
       .filter((n) => !tag || n.tags.includes(tag))
       .filter((n) => !proj || n.project === proj)
-      .filter((n) => !nq || norm(n.text).includes(nq))
+      .filter((n) => { if (!words.length) return true; const t = norm(n.text); return words.every((w) => t.includes(w)); })
       .sort(SORTS[sort].cmp);
   }, [notes, tab, q, tag, proj, sort]);
   const groups = useMemo(() => groupByDate(list, sort), [list, sort]);
+  const words = useMemo(() => searchWords(q), [q]);
+  // résultat choisi au clavier (flèches + Entrée depuis la recherche)
+  const [sel, setSel] = useState(0);
+  useEffect(() => setSel(0), [q, tab, tag, proj]);
+  // « Annuler » après un archivage ou une mise à la corbeille
+  const [toast, setToast] = useState<{ msg: string; undo: () => void; k: number } | null>(null);
+  useEffect(() => {
+    undoToast = (msg, undo) => setToast({ msg, undo, k: Date.now() });
+    return () => { undoToast = () => {}; };
+  }, []);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 6000); return () => clearTimeout(t); }, [toast]);
   const openCount = list.filter((n) => n.open).length;
 
   const active = notes.filter((n) => !n.archived && !n.trashed);
@@ -100,11 +111,15 @@ export default function Hub() {
       else if (e.ctrlKey && e.key.toLowerCase() === "n") { e.preventDefault(); newNote(); }
       else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "t") { e.preventDefault(); invoke("reopen_last"); }
       else if (e.ctrlKey && e.key.toLowerCase() === "k") { e.preventDefault(); input.current?.focus(); input.current?.select(); }
-      else if (e.key === "Enter" && document.activeElement === input.current && list[0]) api.open(list[0].id);
+      else if (document.activeElement === input.current && (e.key === "ArrowDown" || e.key === "ArrowUp") && list.length) {
+        e.preventDefault();
+        setSel((s) => Math.max(0, Math.min(list.length - 1, s + (e.key === "ArrowDown" ? 1 : -1))));
+      }
+      else if (e.key === "Enter" && document.activeElement === input.current && list[sel] && tab !== "trash") api.open(list[sel].id);
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [q, list, proj]);
+  }, [q, list, proj, sel, tab]);
 
   const drag = (e: React.MouseEvent) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("button, input")) return;
@@ -187,7 +202,7 @@ export default function Hub() {
                 <div className="content-head">
                   <h1>{projName ? <><span className="proj-dot big" style={{ background: projName.color }} />{projName.name}</> : tag ? `#${tag}` : tab === "notes" ? "Notes" : tab === "archive" ? "Archives" : "Corbeille"}</h1>
                   {projName && <ProjectActions p={projName} onDeleted={() => { setProj(null); load(); }} />}
-                  {tab === "trash" && list.length > 0 && <button className="pill ghost" onClick={() => api.emptyTrash()}>Vider la corbeille</button>}
+                  {tab === "trash" && list.length > 0 && <button className="pill ghost" onClick={async () => { if (await ask(`Supprimer définitivement ${list.length > 1 ? `les ${list.length} notes de la corbeille` : "la note de la corbeille"} ? C'est sans retour.`, { title: "Vider la corbeille", kind: "warning", okLabel: "Supprimer", cancelLabel: "Annuler" })) api.emptyTrash(); }}>Vider la corbeille</button>}
                 </div>
               )}
               {list.length === 0 ? <Empty tab={tab} q={q} /> : (
@@ -204,7 +219,7 @@ export default function Hub() {
                     <section key={g.label || gi}>
                       {g.label && <div className="grp-label">{g.label}<span>{g.items.length}</span></div>}
                       <div className="grid">
-                        {g.items.map((n) => <Card key={n.id} n={n} tab={tab} i={list.indexOf(n)} sort={sort} project={projs.find((p) => p.id === n.project)} onDrag={(on) => { setDragging(on); if (!on) setOver(null); }} />)}
+                        {g.items.map((n) => <Card key={n.id} n={n} tab={tab} i={list.indexOf(n)} sel={!!q && list[sel]?.id === n.id} words={words} sort={sort} project={projs.find((p) => p.id === n.project)} onDrag={(on) => { setDragging(on); if (!on) setOver(null); }} />)}
                       </div>
                     </section>
                   ))}
@@ -214,6 +229,13 @@ export default function Hub() {
           )}
         </main>
       </div>
+      {toast && (
+        <div key={toast.k} className="undo-toast" role="status">
+          <span>{toast.msg}</span>
+          <button onClick={() => { toast.undo(); setToast(null); }}>Annuler</button>
+          <button className="ib xs" title="Fermer" onClick={() => setToast(null)}><X size={13} /></button>
+        </div>
+      )}
       {tour && <Tour onClose={endTour} />}
     </div>
   );
@@ -275,6 +297,7 @@ export function Logo({ size = 24 }: { size?: number }) {
 /* ---------- glisser-déposer des cartes ---------- */
 const DND = "application/x-plume-note";
 let dragId: string | null = null;
+let undoToast: (msg: string, undo: () => void) => void = () => {};
 function dropTarget(key: string, over: string | null, setOver: (k: string | null) => void, onDrop: (id: string) => void) {
   return {
     "data-drop": over === key ? "over" : undefined,
@@ -317,14 +340,21 @@ function groupByDate(list: Note[], sort: Sort): { label: string | null; items: N
   return out;
 }
 
-function Card({ n, tab, i, sort, project, onDrag }: { n: Note; tab: Tab; i: number; sort: Sort; project?: Project; onDrag: (on: boolean) => void }) {
+function Card({ n, tab, i, sel, words, sort, project, onDrag }: { n: Note; tab: Tab; i: number; sel: boolean; words: string[]; sort: Sort; project?: Project; onDrag: (on: boolean) => void }) {
   const stop = (f: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); f(); };
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (sel) ref.current?.scrollIntoView({ block: "nearest" }); }, [sel]);
+  // une seule lettre surlignerait tout : l'extrait n'apparaît qu'à partir de 2 lettres
+  const hit = useMemo(() => (words.some((w) => w.length > 1) ? snippet(n.text, words.filter((w) => w.length > 1)) : []), [n.text, words]);
+  const archive = () => { const was = n.open; api.setState(n.id, { archived: true }); undoToast("Note archivée", () => api.setState(n.id, { archived: false, open: was })); };
+  const trash = () => { const was = n.open; api.setState(n.id, { trashed: true }); undoToast("Note mise à la corbeille", () => api.setState(n.id, { trashed: false, open: was })); };
   return (
-    <div className={`card ${n.open && tab === "notes" ? "is-open" : tab === "notes" ? "is-closed" : ""}`} data-color={n.color} style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }}
+    <div ref={ref} className={`card ${n.open && tab === "notes" ? "is-open" : tab === "notes" ? "is-closed" : ""} ${sel ? "kb-sel" : ""}`} data-color={n.color} style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }}
       onClick={() => tab !== "trash" && api.open(n.id)} draggable
       onDragStart={(e) => { dragId = n.id; e.dataTransfer.setData(DND, n.id); e.dataTransfer.effectAllowed = "move"; onDrag(true); }}
       onDragEnd={() => { dragId = null; onDrag(false); }}>
       <div className="card-body" dangerouslySetInnerHTML={{ __html: n.content || "<p class='muted'>Note vide</p>" }} />
+      {hit.length > 0 && <div className="card-hit">{hit.map((p, k) => p.hit ? <mark key={k}>{p.t}</mark> : <span key={k}>{p.t}</span>)}</div>}
       <div className="card-foot">
         <div className="card-meta">
           {n.open && tab === "notes" && <span className="open-badge" title="Cette note est affichée sur le bureau"><span className="open-dot" />Ouverte</span>}
@@ -337,16 +367,16 @@ function Card({ n, tab, i, sort, project, onDrag }: { n: Note; tab: Tab; i: numb
         <div className="card-actions">
           {tab === "notes" && <>
             <button className="ib" title={n.open ? "Fermer (retirer du bureau)" : "Ouvrir sur le bureau"} onClick={stop(() => n.open ? api.setState(n.id, { open: false }) : api.open(n.id))}>{n.open ? <EyeOff size={14} /> : <Eye size={14} />}</button>
-            <button className="ib" title="Archiver" onClick={stop(() => api.setState(n.id, { archived: true }))}><Archive size={14} /></button>
-            <button className="ib danger" title="Corbeille" onClick={stop(() => api.setState(n.id, { trashed: true }))}><Trash2 size={14} /></button>
+            <button className="ib" title="Archiver" onClick={stop(archive)}><Archive size={14} /></button>
+            <button className="ib danger" title="Corbeille" onClick={stop(trash)}><Trash2 size={14} /></button>
           </>}
           {tab === "archive" && <>
             <button className="ib" title="Désarchiver" onClick={stop(() => api.setState(n.id, { archived: false, open: true }))}><ArchiveRestore size={14} /></button>
-            <button className="ib danger" title="Corbeille" onClick={stop(() => api.setState(n.id, { trashed: true }))}><Trash2 size={14} /></button>
+            <button className="ib danger" title="Corbeille" onClick={stop(trash)}><Trash2 size={14} /></button>
           </>}
           {tab === "trash" && <>
             <button className="ib" title="Restaurer" onClick={stop(() => api.setState(n.id, { trashed: false, open: true }))}><RotateCcw size={14} /></button>
-            <button className="ib danger" title="Supprimer définitivement" onClick={stop(() => api.remove(n.id))}><X size={14} /></button>
+            <button className="ib danger" title="Supprimer définitivement" onClick={stop(async () => { if (await ask("Supprimer cette note définitivement ? C'est sans retour.", { title: "Supprimer la note", kind: "warning", okLabel: "Supprimer", cancelLabel: "Annuler" })) api.remove(n.id); })}><X size={14} /></button>
           </>}
         </div>
       </div>

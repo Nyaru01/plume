@@ -1792,6 +1792,12 @@ fn next_occurrence(at: i64, repeat: &str, after: i64) -> Option<i64> {
     None
 }
 
+/// « Enregistrer en texte » : écrit le texte d'une note là où l'utilisateur l'a choisi.
+#[tauri::command]
+fn export_note_text(path: String, text: String) -> Result<(), String> {
+    fs::write(&path, text.replace('\n', "\r\n")).map_err(|e| format!("Écriture impossible : {e}"))
+}
+
 /// Un fichier glissé dans une note est copié dans <données>/fichiers et son chemin est renvoyé.
 #[tauri::command]
 fn save_attachment(st: S, name: String, data: Vec<u8>) -> Result<String, String> {
@@ -1940,7 +1946,7 @@ pub fn run() {
             get_autostart, set_autostart, fx_enabled, data_dir, check_update, pending_update, install_update,
             reopen_last, duplicate_note, arrange_notes, snap_note, unlink_note,
             get_projects, save_project, delete_project, focus_project,
-            ai_status, ai_warmup, ai_run, ai_pull, ai_install, plumo_bounds, ai_delete, ai_stop, ai_set_models_dir, shift_below, save_attachment, open_attachment, sync::sync_info, sync::set_sync_dir, sync::open_onedrive,
+            ai_status, ai_warmup, ai_run, ai_pull, ai_install, plumo_bounds, ai_delete, ai_stop, ai_set_models_dir, shift_below, save_attachment, open_attachment, export_note_text, sync::sync_info, sync::set_sync_dir, sync::open_onedrive,
             list_backups, export_notes, import_notes, restore_backup, backup_now, set_plumo, unlink_group
         ])
         .build(tauri::generate_context!())

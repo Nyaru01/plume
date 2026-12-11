@@ -17,9 +17,10 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Pin, PinOff, ChevronsUpDown, MoreHorizontal, X, Plus, Bold, Italic, Strikethrough, Heading2,
   List, ListChecks, Highlighter, Bell, Archive, Trash2, Search, Copy, CopyPlus, Ghost, ListX,
-  Magnet, Unlink, ChevronsDownUp, ChevronsUpDown as Expand, Ban, Repeat,
+  Magnet, Unlink, ChevronsDownUp, ChevronsUpDown as Expand, Ban, Repeat, FileDown,
 } from "lucide-react";
 import { emit } from "@tauri-apps/api/event";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 
 const HL = [
   { name: "Jaune", c: "rgba(250, 204, 21, .42)" }, { name: "Vert", c: "rgba(74, 222, 128, .38)" },
@@ -199,7 +200,9 @@ export default function NoteView({ id }: { id: string }) {
     const moved = () => { geo(); clearTimeout(snapT); snapT = window.setTimeout(() => invoke("snap_note", { id }), 220); };
     const uns = [win.onMoved(moved), win.onResized(geo)];
     window.addEventListener("beforeunload", flush);
-    return () => { uns.forEach((u) => u.then((f) => f())); };
+    // la fenêtre perd le focus : on écrit tout de suite ce qui attend encore
+    window.addEventListener("blur", flush);
+    return () => { uns.forEach((u) => u.then((f) => f())); window.removeEventListener("beforeunload", flush); window.removeEventListener("blur", flush); };
   }, []);
 
   const toggleCollapse = async () => {
@@ -381,8 +384,6 @@ function NoteMenu({ note, patch, onClose, id, editor, hasChecked, projs }: { not
   const [copied, setCopied] = useState(false);
   const toLocal = (t: number) => { const d = new Date(t); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const setRem = (t: number | null) => { patch(t === null ? { reminder: null, repeat: "" } : { reminder: t }); };
-  const inHour = () => Date.now() + 3600_000;
-  const tomorrow9 = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d.getTime(); };
   return (
     <>
       <div className="scrim" onMouseDown={onClose} />
@@ -405,8 +406,7 @@ function NoteMenu({ note, patch, onClose, id, editor, hasChecked, projs }: { not
         </div>
         <div className="menu-label">Rappel</div>
         <div className="rem">
-          <button className="pill" onClick={() => setRem(inHour())}>Dans 1 h</button>
-          <button className="pill" onClick={() => setRem(tomorrow9())}>Demain 9 h</button>
+          {snoozeTimes().map((o) => <button key={o.label} className="pill" onClick={() => setRem(o.t)}>{o.label}</button>)}
           {note.reminder && <button className="pill ghost" onClick={() => setRem(null)}>Retirer</button>}
         </div>
         <input type="datetime-local" className="dt" value={note.reminder ? toLocal(note.reminder) : ""}
@@ -434,6 +434,7 @@ function NoteMenu({ note, patch, onClose, id, editor, hasChecked, projs }: { not
           <Copy size={14} /> {copied ? "Copié ✓" : "Copier le texte"}
         </button>
         <button className="mi" onClick={() => { invoke("duplicate_note", { id }); onClose(); }}><CopyPlus size={14} /> Dupliquer</button>
+        <button className="mi" onClick={() => { if (editor) exportNote(editor, note); onClose(); }}><FileDown size={14} /> Enregistrer en texte…</button>
         <div className="sep" />
         <button className="mi" onClick={() => api.setState(id, { archived: true })}><Archive size={14} /> Archiver</button>
         <button className="mi danger" onClick={() => api.setState(id, { trashed: true })}><Trash2 size={14} /> Mettre à la corbeille</button>
@@ -509,4 +510,51 @@ function ReminderChip({ at, repeat, set }: { at: number; repeat?: string; set: (
       )}
     </span>
   );
+}
+
+type J = { type?: string; text?: string; attrs?: Record<string, any>; marks?: { type: string; attrs?: Record<string, any> }[]; content?: J[] };
+/** Contenu d'une note en Markdown lisible partout (cases à cocher, titres, listes, liens). */
+export function toMarkdown(doc: J): string {
+  const inline = (ns: J[] = []): string => ns.map((n) => {
+    if (n.type === "hardBreak") return "  \n";
+    if (n.type === "image") return "[image]";
+    let t = n.text ?? "";
+    for (const m of n.marks ?? []) {
+      if (m.type === "bold") t = `**${t}**`;
+      else if (m.type === "italic") t = `*${t}*`;
+      else if (m.type === "strike") t = `~~${t}~~`;
+      else if (m.type === "code") t = "`" + t + "`";
+      else if (m.type === "link") {
+        const href = String(m.attrs?.href ?? "");
+        if (!href.startsWith("plume-file:")) t = `[${t}](${href})`;
+      }
+    }
+    return t;
+  }).join("");
+  const block = (n: J, ind: string): string[] => {
+    switch (n.type) {
+      case "paragraph": return [ind + inline(n.content)];
+      case "heading": return ["#".repeat(n.attrs?.level ?? 2) + " " + inline(n.content), ""];
+      case "blockquote": return (n.content ?? []).flatMap((c) => block(c, ind)).map((l) => "> " + l);
+      case "codeBlock": return ["```", inline(n.content), "```"];
+      case "horizontalRule": return ["---"];
+      case "image": return [ind + "[image]"];
+      case "bulletList": case "orderedList": case "taskList":
+        return (n.content ?? []).flatMap((li, i) => {
+          const mark = n.type === "orderedList" ? `${i + 1}. ` : n.type === "taskList" ? (li.attrs?.checked ? "- [x] " : "- [ ] ") : "- ";
+          const [first, ...rest] = li.content ?? [];
+          return [ind + mark + (first ? block(first, "").join(" ") : ""), ...rest.flatMap((c) => block(c, ind + "  "))];
+        }).concat(ind ? [] : [""]);
+      default: return n.content ? n.content.flatMap((c) => block(c, ind)) : [];
+    }
+  };
+  return (doc.content ?? []).flatMap((c) => block(c, "")).join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
+}
+
+async function exportNote(editor: Editor, note: Note) {
+  const title = (note.text.split("\n").find((l) => l.trim()) || "Note").trim().slice(0, 60).replace(/[\\/:*?"<>|#]/g, "").trim() || "Note";
+  const path = await saveDialog({ title: "Enregistrer la note", defaultPath: `${title}.md`, filters: [{ name: "Texte Markdown", extensions: ["md"] }, { name: "Texte", extensions: ["txt"] }] });
+  if (!path) return;
+  try { await invoke("export_note_text", { path, text: toMarkdown(editor.getJSON() as J) }); }
+  catch (e) { alert(String(e)); }
 }

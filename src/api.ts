@@ -140,15 +140,24 @@ export const snoozeTimes = () => {
   const opts: { label: string; t: number }[] = [{ label: "Dans 1 h", t: Date.now() + 3600_000 }];
   if (tonight.getTime() - Date.now() > 3600_000) opts.push({ label: "Ce soir 18 h", t: tonight.getTime() });
   opts.push({ label: "Demain 9 h", t: tomorrow.getTime() });
+  // lundi prochain (ou dans une semaine si on est lundi) : pratique en fin de semaine
+  const monday = new Date(now); monday.setDate(now.getDate() + (((8 - now.getDay()) % 7) || 7)); monday.setHours(9, 0, 0, 0);
+  if (monday.getTime() - tomorrow.getTime() > 3600_000) opts.push({ label: now.getDay() === 1 ? "Lundi prochain 9 h" : "Lundi 9 h", t: monday.getTime() });
   return opts;
 };
 
 export type OpenTask = { noteId: string; note: string; text: string; late: boolean };
 /** Les cases non cochées de toutes les notes actives, celles des notes en retard d'abord. */
 /** Cases cochées / non cochées d'une note, sans compter les cases vides (sans texte). */
+const countCache = new Map<string, { open: number; done: number }>();
 export function taskCounts(content: string): { open: number; done: number } {
+  if (!content.includes("data-checked")) return { open: 0, done: 0 };
+  // le hub recompte à chaque rendu : on ne relit le HTML que si la note a changé
+  const hit = countCache.get(content);
+  if (hit) return hit;
+  if (countCache.size > 400) countCache.clear();
   const r = { open: 0, done: 0 };
-  if (!content.includes("data-checked")) return r;
+  countCache.set(content, r);
   new DOMParser().parseFromString(content, "text/html").querySelectorAll("li[data-checked]").forEach((li) => {
     const c = li.cloneNode(true) as HTMLElement;
     c.querySelectorAll("ul, ol").forEach((x) => x.remove());
@@ -191,3 +200,37 @@ export const shortDate = (t: number) => {
   if (diff === 1) return `demain ${hm}`;
   return `${d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} ${hm}`;
 };
+
+/** Mots de la recherche, sans accents ni majuscules : une note doit tous les contenir, dans n'importe quel ordre. */
+export const searchWords = (q: string) => norm(q.trim()).split(/\s+/).filter(Boolean);
+
+/** Extrait du texte autour du premier mot trouvé, découpé en morceaux surlignés ou non. */
+export function snippet(text: string, words: string[], size = 110): { t: string; hit: boolean }[] {
+  if (!words.length) return [];
+  // texte sans accents + correspondance vers les positions d'origine (« é » → « e » ne change rien, mais restons sûrs)
+  let low = ""; const map: number[] = [];
+  for (let i = 0; i < text.length; i++) { const c = norm(text[i]); for (let k = 0; k < c.length; k++) { low += c[k]; map.push(i); } }
+  const hits: [number, number][] = [];
+  for (const w of words) {
+    let at = low.indexOf(w);
+    while (at >= 0) { hits.push([map[at], map[at + w.length - 1] + 1]); at = low.indexOf(w, at + w.length); }
+  }
+  if (!hits.length) return [];
+  hits.sort((a, b) => a[0] - b[0]);
+  const first = hits[0][0];
+  let from = Math.max(0, first - 35);
+  const sp = text.lastIndexOf(" ", from); if (from > 0 && sp > first - 50) from = sp + 1;
+  const to = Math.min(text.length, from + size);
+  const out: { t: string; hit: boolean }[] = [];
+  let cur = from;
+  for (const [a, b] of hits) {
+    if (b <= cur || a >= to) continue;
+    if (a > cur) out.push({ t: text.slice(cur, a), hit: false });
+    out.push({ t: text.slice(Math.max(a, cur), Math.min(b, to)), hit: true });
+    cur = Math.min(b, to);
+  }
+  if (cur < to) out.push({ t: text.slice(cur, to), hit: false });
+  if (from > 0) out.unshift({ t: "… ", hit: false });
+  if (to < text.length) out.push({ t: " …", hit: false });
+  return out.map((p) => ({ ...p, t: p.t.replace(/\s*\n+\s*/g, " · ") }));
+}
