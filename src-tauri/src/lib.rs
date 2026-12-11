@@ -147,6 +147,8 @@ pub struct Note {
     pub reminded: bool,
     /// Aimant coupé pour cette note : elle ne s'accroche plus et rien ne s'accroche à elle.
     pub nomagnet: bool,
+    /// Rappel qui revient : "" (une fois), "day", "weekdays", "week", "month".
+    pub repeat: String,
     pub created: i64,
     pub updated: i64,
 }
@@ -175,6 +177,7 @@ impl Default for Note {
             reminder: None,
             reminded: false,
             nomagnet: false,
+            repeat: String::new(),
             created: t,
             updated: t,
         }
@@ -462,7 +465,7 @@ fn update_note(app: AppHandle, st: S, id: String, patch: Value) -> Result<(), St
         if patch.get("reminder").is_some() && patch.get("reminded").is_none() {
             n.reminded = false;
         }
-        if ["content", "color", "tags", "reminder", "project"].iter().any(|k| patch.get(*k).is_some()) {
+        if ["content", "color", "tags", "reminder", "project", "repeat"].iter().any(|k| patch.get(*k).is_some()) {
             n.updated = now();
         }
         db.notes[i] = n;
@@ -586,36 +589,65 @@ async fn duplicate_note(app: AppHandle, id: String) {
 }
 
 /// Lay open notes out in tidy columns on the primary screen, keeping their sizes.
+/// Range les notes ouvertes : chacune reste sur l'écran où elle est, en colonnes par projet
+/// (une colonne par projet, les notes sans projet à la fin), les plus récentes en haut.
 fn arrange(app: &AppHandle) {
-    let Some(m) = app.primary_monitor().ok().flatten() else { return };
-    let s = m.scale_factor();
-    let (ox, oy) = (m.position().x as f64 / s, m.position().y as f64 / s);
-    let sh = m.size().height as f64 / s - 60.0; // keep clear of the taskbar
-    let mut moves: Vec<(String, f64, f64)> = vec![];
+    struct Screen { x: f64, y: f64, w: f64, h: f64, s: f64 }
+    let mut screens: Vec<Screen> = app
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let s = m.scale_factor();
+            Screen { x: m.position().x as f64 / s, y: m.position().y as f64 / s, w: m.size().width as f64 / s, h: m.size().height as f64 / s, s }
+        })
+        .collect();
+    if screens.is_empty() {
+        let Some(m) = app.primary_monitor().ok().flatten() else { return };
+        let s = m.scale_factor();
+        screens.push(Screen { x: m.position().x as f64 / s, y: m.position().y as f64 / s, w: m.size().width as f64 / s, h: m.size().height as f64 / s, s });
+    }
+    let screen_of = |x: f64, y: f64| screens.iter().position(|m| x >= m.x && x < m.x + m.w && y >= m.y && y < m.y + m.h).unwrap_or(0);
+    let mut moves: Vec<(String, i32, i32)> = vec![];
     {
         let st = app.state::<Store>();
         let mut db = st.db.lock().unwrap();
-        let (gap, mut x, mut y, mut colw) = (16.0, ox + 24.0, oy + 24.0, 0.0f64);
+        let order: Vec<String> = db.projects.iter().map(|p| p.id.clone()).collect();
+        let rank = |p: &Option<String>| p.as_ref().and_then(|id| order.iter().position(|o| o == id)).unwrap_or(usize::MAX);
         let mut list: Vec<&mut Note> = db.notes.iter_mut().filter(|n| n.open && !n.archived && !n.trashed).collect();
-        list.sort_by_key(|n| -n.updated);
+        list.sort_by_key(|n| (screen_of(n.x + n.w / 2.0, n.y + 20.0), rank(&n.project), -n.updated));
+        let gap = 16.0;
+        let mut cur: Option<(usize, usize)> = None; // (écran, projet) de la colonne en cours
+        let (mut x, mut y, mut colw) = (0.0, 0.0, 0.0f64);
         for n in list {
+            let si = screen_of(n.x + n.w / 2.0, n.y + 20.0);
+            let m = &screens[si];
+            let (top, bottom) = (m.y + 24.0, m.y + m.h - 60.0); // au-dessus de la barre des tâches
             let h = if n.collapsed { 46.0 } else { n.h };
-            if y + h > oy + sh && y > oy + 24.0 {
+            let key = (si, rank(&n.project));
+            match cur {
+                Some((cs, _)) if cs != si => { x = m.x + 24.0; y = top; colw = 0.0; }
+                None => { x = m.x + 24.0; y = top; colw = 0.0; }
+                Some(k) if k != key => { x += colw + gap * 2.0; y = top; colw = 0.0; } // nouveau projet : nouvelle colonne
+                _ => {}
+            }
+            cur = Some(key);
+            if y + h > bottom && y > top {
                 x += colw + gap;
-                y = oy + 24.0;
+                y = top;
                 colw = 0.0;
             }
             n.x = x;
             n.y = y;
-            n.group = None; // a fresh layout breaks magnet links
-            moves.push((format!("note-{}", n.id), x, y));
+            n.group = None; // un nouveau rangement casse les aimants
+            moves.push((format!("note-{}", n.id), (x * m.s).round() as i32, (y * m.s).round() as i32));
             y += h + gap;
             colw = colw.max(n.w);
         }
         st.persist(&db);
     }
     for (l, x, y) in moves {
-        place(app, &l, (x * s).round() as i32, (y * s).round() as i32);
+        place(app, &l, x, y);
         if let Some(w) = app.get_webview_window(&l) {
             let _ = w.show();
         }
@@ -1491,6 +1523,58 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Prochaine occurrence d'un rappel qui revient, strictement après `after` (heure locale).
+fn next_occurrence(at: i64, repeat: &str, after: i64) -> Option<i64> {
+    use chrono::{Datelike, Duration as D, Local, LocalResult, TimeZone};
+    let LocalResult::Single(mut d) = Local.timestamp_millis_opt(at) else { return None };
+    for _ in 0..2000 {
+        d = match repeat {
+            "day" => d + D::days(1),
+            "week" => d + D::weeks(1),
+            "weekdays" => {
+                let mut x = d + D::days(1);
+                while x.weekday().number_from_monday() > 5 {
+                    x += D::days(1);
+                }
+                x
+            }
+            "month" => {
+                let (y, m) = if d.month() == 12 { (d.year() + 1, 1) } else { (d.year(), d.month() + 1) };
+                let day = d.day().min(28.max(match m { 2 => 28, 4 | 6 | 9 | 11 => 30, _ => 31 }));
+                match d.with_day(1).and_then(|x| x.with_year(y)).and_then(|x| x.with_month(m)).and_then(|x| x.with_day(day)) {
+                    Some(x) => x,
+                    None => return None,
+                }
+            }
+            _ => return None,
+        };
+        if d.timestamp_millis() > after {
+            return Some(d.timestamp_millis());
+        }
+    }
+    None
+}
+
+/// Un fichier glissé dans une note est copié dans <données>/fichiers et son chemin est renvoyé.
+#[tauri::command]
+fn save_attachment(st: S, name: String, data: Vec<u8>) -> Result<String, String> {
+    let dir = st.dir.join("fichiers");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let clean: String = name.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+    let p = dir.join(format!("{}-{}", &uuid::Uuid::new_v4().simple().to_string()[..6], clean));
+    fs::write(&p, data).map_err(|e| e.to_string())?;
+    Ok(p.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn open_attachment(app: AppHandle, path: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    if !std::path::Path::new(&path).exists() {
+        return Err("fichier introuvable".into());
+    }
+    app.opener().open_path(path, None::<&str>).map_err(|e| e.to_string())
+}
+
 fn reminder_loop(app: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(15));
@@ -1501,7 +1585,11 @@ fn reminder_loop(app: AppHandle) {
             let mut v = vec![];
             for n in db.notes.iter_mut() {
                 if matches!(n.reminder, Some(r) if r <= t) && !n.reminded && !n.trashed {
-                    n.reminded = true;
+                    // rappel qui revient : on prévient puis on programme le suivant (pas d'état « en retard »)
+                    match next_occurrence(n.reminder.unwrap_or(t), &n.repeat, t) {
+                        Some(next) => n.reminder = Some(next),
+                        None => n.reminded = true,
+                    }
                     n.open = true;
                     n.archived = false;
                     v.push(n.clone());
@@ -1613,7 +1701,7 @@ pub fn run() {
             get_autostart, set_autostart, fx_enabled, data_dir, check_update, pending_update, install_update,
             reopen_last, duplicate_note, arrange_notes, snap_note, unlink_note,
             get_projects, save_project, delete_project, focus_project,
-            ai_status, ai_warmup, ai_run, ai_pull, ai_install, shift_below, sync::sync_info, sync::set_sync_dir, sync::open_onedrive,
+            ai_status, ai_warmup, ai_run, ai_pull, ai_install, shift_below, save_attachment, open_attachment, sync::sync_info, sync::set_sync_dir, sync::open_onedrive,
             list_backups, export_notes, import_notes, restore_backup, backup_now, set_plumo, unlink_group
         ])
         .build(tauri::generate_context!())
@@ -1625,4 +1713,25 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod repeat_tests {
+    use super::next_occurrence;
+    use chrono::{Datelike, Local, TimeZone, Timelike};
+    fn at(y: i32, m: u32, d: u32, h: u32) -> i64 { Local.with_ymd_and_hms(y, m, d, h, 0, 0).unwrap().timestamp_millis() }
+    fn show(t: i64) -> (u32, u32, u32, chrono::Weekday) { let d = Local.timestamp_millis_opt(t).unwrap(); (d.month(), d.day(), d.hour(), d.weekday()) }
+
+    #[test]
+    fn rappels_qui_reviennent() {
+        let ven = at(2026, 12, 11, 9); // vendredi 9 h
+        assert_eq!(show(next_occurrence(ven, "day", ven).unwrap()), (12, 12, 9, chrono::Weekday::Sat));
+        assert_eq!(show(next_occurrence(ven, "weekdays", ven).unwrap()), (12, 14, 9, chrono::Weekday::Mon));
+        assert_eq!(show(next_occurrence(ven, "week", ven).unwrap()), (12, 18, 9, chrono::Weekday::Fri));
+        assert_eq!(show(next_occurrence(at(2027, 1, 31, 9), "month", at(2027, 1, 31, 9)).unwrap()).1, 28); // 31 janv → 28 févr
+        // PC éteint 3 jours : on saute directement à la prochaine occurrence future
+        let n = next_occurrence(ven, "day", at(2026, 12, 14, 10)).unwrap();
+        assert_eq!(show(n), (12, 15, 9, chrono::Weekday::Tue));
+        assert_eq!(next_occurrence(ven, "", ven), None);
+    }
 }

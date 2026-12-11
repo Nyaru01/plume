@@ -2837,8 +2837,9 @@ dependencies = [
 
 [[package]]
 name = "plume"
-version = "1.12.3"
+version = "1.13.0"
 dependencies = [
+ "chrono",
  "reqwest",
  "rustls",
  "serde",

@@ -17,7 +17,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Pin, PinOff, ChevronsUpDown, MoreHorizontal, X, Plus, Bold, Italic, Strikethrough, Heading2,
   List, ListChecks, Highlighter, Bell, Archive, Trash2, Search, Copy, CopyPlus, Ghost, ListX,
-  Magnet, Unlink, ChevronsDownUp, ChevronsUpDown as Expand, Ban,
+  Magnet, Unlink, ChevronsDownUp, ChevronsUpDown as Expand, Ban, Repeat,
 } from "lucide-react";
 import { emit } from "@tauri-apps/api/event";
 
@@ -33,7 +33,7 @@ function taskStats(doc: PMNode) {
   return { done, total };
 }
 import { AiButton } from "./Ai";
-import { api, COLORS, Note, tagsOf, fmtDate, ago, groupColor, projects as projApi, Project, isLate, lateBy, lateShort, shortDate, snoozeTimes } from "./api";
+import { api, COLORS, Note, tagsOf, fmtDate, ago, groupColor, projects as projApi, Project, isLate, lateBy, lateShort, shortDate, snoozeTimes, REPEATS, repeatShort } from "./api";
 
 const BAR = 46;
 
@@ -87,7 +87,7 @@ export default function NoteView({ id }: { id: string }) {
       TaskList,
       TaskItem.configure({ nested: true }),
       Placeholder.configure({ placeholder: "Écris quelque chose…" }),
-      Link.configure({ autolink: true, openOnClick: false }),
+      Link.configure({ autolink: true, openOnClick: false, protocols: ["plume-file"] }),
       Image.configure({ allowBase64: true }),
       Highlight.configure({ multicolor: true }),
       Extension.create({
@@ -119,6 +119,9 @@ export default function NoteView({ id }: { id: string }) {
       attributes: { spellcheck: "true" },
       handleClick: (_v, _p, e) => {
         const a = (e.target as HTMLElement).closest("a");
+        const href = a?.getAttribute("href") || "";
+        // pièce jointe : un simple clic l'ouvre avec l'application Windows habituelle
+        if (href.startsWith("plume-file:")) { invoke("open_attachment", { path: decodeURIComponent(href.slice(11)) }); return true; }
         if (a && e.ctrlKey) { openUrl(a.href); return true; }
         return false;
       },
@@ -130,11 +133,14 @@ export default function NoteView({ id }: { id: string }) {
       },
       handleDrop: (view, e, _slice, moved) => {
         if (moved) return false;
-        const files = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith("image/"));
-        if (!files.length) return false;
+        const all = [...(e.dataTransfer?.files ?? [])];
+        const files = all.filter((f) => f.type.startsWith("image/"));
+        const others = all.filter((f) => !f.type.startsWith("image/"));
+        if (!all.length) return false;
         e.preventDefault();
         const pos = view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos;
-        insertImages(view, files, pos);
+        if (files.length) insertImages(view, files, pos);
+        if (others.length) attachFiles(view, others, pos);
         return true;
       },
     },
@@ -155,13 +161,13 @@ export default function NoteView({ id }: { id: string }) {
     });
     const un = listen("note-external", async () => {
       const n = await api.note(id);
-      if (n) setNote((o) => (o ? { ...o, reminder: n.reminder, reminded: n.reminded, color: n.color, pinned: n.pinned, group: n.group, project: n.project } : n));
+      if (n) setNote((o) => (o ? { ...o, reminder: n.reminder, reminded: n.reminded, repeat: n.repeat, color: n.color, pinned: n.pinned, group: n.group, project: n.project } : n));
     });
     const un3 = listen("note-remote", async () => {
       const n = await api.note(id);
       if (!n) return;
       if (!editor.isFocused) editor.commands.setContent(n.content, false);
-      setNote((o) => (o ? { ...o, content: n.content, text: n.text, reminder: n.reminder, color: n.color, tags: n.tags, project: n.project, updated: n.updated } : n));
+      setNote((o) => (o ? { ...o, content: n.content, text: n.text, reminder: n.reminder, repeat: n.repeat, color: n.color, tags: n.tags, project: n.project, updated: n.updated } : n));
     });
     const un2 = listen<boolean>("collapse-all", (e) => {
       if (noteRef.current && noteRef.current.collapsed !== e.payload) toggleCollapse();
@@ -293,7 +299,7 @@ export default function NoteView({ id }: { id: string }) {
         <Toolbar editor={editor} />
         <div className="tools-right">
           <AiButton editor={editor} />
-          {note.reminder && <ReminderChip at={note.reminder} set={(t) => patch({ reminder: t })} />}
+          {note.reminder && <ReminderChip at={note.reminder} repeat={note.repeat} set={(t) => patch(t === null ? { reminder: null, repeat: "" } : { reminder: t })} />}
           <IconBtn title="Rechercher (Ctrl+K)" onClick={() => api.hub()}><Search size={14} /></IconBtn>
         </div>
       </footer>
@@ -374,7 +380,7 @@ function removeChecked(editor: Editor) {
 function NoteMenu({ note, patch, onClose, id, editor, hasChecked, projs }: { note: Note; patch: (p: Partial<Note>) => void; onClose: () => void; id: string; editor: Editor | null; hasChecked: boolean; projs: Project[] }) {
   const [copied, setCopied] = useState(false);
   const toLocal = (t: number) => { const d = new Date(t); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
-  const setRem = (t: number | null) => { patch({ reminder: t }); };
+  const setRem = (t: number | null) => { patch(t === null ? { reminder: null, repeat: "" } : { reminder: t }); };
   const inHour = () => Date.now() + 3600_000;
   const tomorrow9 = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d.getTime(); };
   return (
@@ -405,6 +411,13 @@ function NoteMenu({ note, patch, onClose, id, editor, hasChecked, projs }: { not
         </div>
         <input type="datetime-local" className="dt" value={note.reminder ? toLocal(note.reminder) : ""}
           onChange={(e) => setRem(e.target.value ? new Date(e.target.value).getTime() : null)} />
+        {note.reminder && (
+          <div className="rem rem-repeat">
+            {REPEATS.map((r) => (
+              <button key={r.id} className={`pill ${(note.repeat || "") === r.id ? "sel" : "ghost"}`} onClick={() => patch({ repeat: r.id })}>{r.label}</button>
+            ))}
+          </div>
+        )}
         <div className="menu-label">Toutes les notes</div>
         <div className="rem">
           <button className="pill" onClick={() => { emit("collapse-all", true); onClose(); }}><ChevronsDownUp size={12} /> Tout replier</button>
@@ -460,21 +473,38 @@ function shrink(f: File, max = 1400): Promise<string> {
 }
 
 /** Rappel en bas de la note : discret s'il est à venir, rouge et actionnable s'il est passé. */
-function ReminderChip({ at, set }: { at: number; set: (t: number | null) => void }) {
+/** Fichiers glissés dans une note : copiés dans les données de Plume, puis insérés comme un lien cliquable. */
+async function attachFiles(view: EditorView, files: File[], pos?: number) {
+  for (const f of files) {
+    if (f.size > 20 * 1024 * 1024) { alert(`« ${f.name} » est trop gros (20 Mo maximum).`); continue; }
+    try {
+      const path = await invoke<string>("save_attachment", { name: f.name, data: Array.from(new Uint8Array(await f.arrayBuffer())) });
+      const { schema } = view.state;
+      const link = schema.marks.link.create({ href: "plume-file:" + encodeURIComponent(path) });
+      const node = schema.text(f.name, [link]);
+      const at = pos ?? view.state.selection.from;
+      view.dispatch(view.state.tr.insert(at, [node, schema.text(" ")]));
+    } catch (err) {
+      alert(`Impossible d'ajouter « ${f.name} » : ${err}`);
+    }
+  }
+}
+
+function ReminderChip({ at, repeat, set }: { at: number; repeat?: string; set: (t: number | null) => void }) {
   const [, tick] = useState(0);
   const [open, setOpen] = useState(false);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 30_000); return () => clearInterval(t); }, []);
   const late = at <= Date.now();
   return (
     <span className="rem-wrap">
-      <button className={`chip ${late ? "late" : ""}`} title={late ? `Rappel ${lateBy(at)} (${fmtDate(at)}) : reporter ou marquer comme fait` : `Rappel le ${fmtDate(at)} : cliquer pour le déplacer ou le retirer`} onClick={() => setOpen((o) => !o)}>
-        <Bell size={12} /> {late ? lateShort(at) : shortDate(at)}
+      <button className={`chip ${late ? "late" : ""}`} title={late ? `Rappel ${lateBy(at)} (${fmtDate(at)}) : reporter ou marquer comme fait` : `Rappel le ${fmtDate(at)}${repeat ? ", puis " + repeatShort(repeat) : ""} : cliquer pour le déplacer ou le retirer`} onClick={() => setOpen((o) => !o)}>
+        {repeat ? <Repeat size={12} /> : <Bell size={12} />} {late ? lateShort(at) : shortDate(at)}
       </button>
       {open && (
         <div className="rem-pop" onMouseLeave={() => setOpen(false)}>
           <span className="rem-head">{late ? "Reporter à" : "Déplacer à"}</span>
           {snoozeTimes().map((o) => <button key={o.label} onClick={() => { set(o.t); setOpen(false); }}>{o.label}</button>)}
-          <button className="rem-done" onClick={() => { set(null); setOpen(false); }}>{late ? "C'est fait" : "Retirer le rappel"}</button>
+          <button className="rem-done" onClick={() => { set(null); setOpen(false); }}>{late ? "C'est fait" : repeat ? "Arrêter ce rappel" : "Retirer le rappel"}</button>
         </div>
       )}
     </span>

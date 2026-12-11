@@ -4,7 +4,7 @@ export type Note = {
   id: string; content: string; text: string; color: string;
   x: number; y: number; w: number; h: number;
   pinned: boolean; collapsed: boolean; ghost: boolean; group: string | null; project: string | null; open: boolean; archived: boolean; trashed: boolean;
-  tags: string[]; reminder: number | null; reminded?: boolean; nomagnet?: boolean; created: number; updated: number;
+  tags: string[]; reminder: number | null; reminded?: boolean; nomagnet?: boolean; repeat?: string; created: number; updated: number;
 };
 export type Settings = { initialized: boolean; theme: "system" | "light" | "dark"; defaultColor: string; fontSize: number; aiUrl?: string; aiModel?: string; showPlumo?: boolean; magnets?: boolean; tourDone?: boolean; plumoX?: number; plumoY?: number; syncDir?: string; avatar?: string; avatarColor?: string; avatarName?: string };
 
@@ -121,6 +121,15 @@ export const lateBy = (t: number) => {
 };
 
 /** Reporter un rappel : dans 1 h, ce soir 18 h, demain 9 h. */
+export const REPEATS: { id: string; label: string; short: string }[] = [
+  { id: "", label: "Une fois", short: "" },
+  { id: "day", label: "Chaque jour", short: "chaque jour" },
+  { id: "weekdays", label: "En semaine", short: "en semaine" },
+  { id: "week", label: "Chaque semaine", short: "chaque semaine" },
+  { id: "month", label: "Chaque mois", short: "chaque mois" },
+];
+export const repeatShort = (r?: string) => REPEATS.find((x) => x.id === (r || ""))?.short || "";
+
 export const snoozeTimes = () => {
   const now = new Date();
   const tonight = new Date(now); tonight.setHours(18, 0, 0, 0);

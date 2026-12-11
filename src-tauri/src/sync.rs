@@ -134,6 +134,7 @@ fn merge(db: &mut Db, sh: &Shared) -> (bool, Vec<String>, Vec<String>) {
                 l.tags = r.tags.clone();
                 l.reminder = r.reminder;
                 l.reminded = r.reminded;
+                l.repeat = r.repeat.clone();
                 l.project = r.project.clone();
                 l.archived = r.archived;
                 l.trashed = r.trashed;
