@@ -312,7 +312,7 @@ export function AiSetup({ status, onChange, compact }: { status: AiStatus | null
   if (status.ok && !noModel && (compact || !missingRec) && !offerPremium) return null;
   const light = status.recModel.includes("1.7b");
   const ram = status.ramGb > 0 ? `${Math.round(status.ramGb)} Go de mémoire` : "ton PC";
-  const why = light
+  const why = status.recModel.startsWith("ministral") ? `Choisie pour ${ram} : rédaction soignée en français, quelques secondes par action.` : light
     ? `Version légère pour ${ram} : moins précise, mais elle tient dans peu de mémoire.`
     : `Bonne en français et rapide, même sans carte graphique (quelques secondes par action).`;
   const size = status.recSizeGb.toLocaleString("fr-FR");

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { getCurrentWindow, LogicalSize, PhysicalPosition, currentMonitor } from "@tauri-apps/api/window";
+import { getCurrentWindow, LogicalSize, PhysicalPosition, currentMonitor, cursorPosition } from "@tauri-apps/api/window";
 import { listen, emit } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -221,20 +221,31 @@ export default function PlumoDesk() {
   }, []);
 
   // ---------- survol : actions rapides ----------
+  // On lit la position du curseur nous-mêmes : une petite fenêtre transparente sans focus
+  // ne reçoit pas toujours les événements de souris sous Windows (survol capricieux).
   const hoverT = useRef(0);
-  const enterBody = () => {
-    clearTimeout(hoverT.current);
-    if (stageRef.current === "compact" && !down.current) hoverT.current = window.setTimeout(() => { if (stageRef.current === "compact") setStage("hover"); }, 280);
-  };
   useEffect(() => {
-    const leave = () => {
-      clearTimeout(hoverT.current);
-      if (stageRef.current === "hover") hoverT.current = window.setTimeout(() => { if (stageRef.current === "hover") setStage("compact"); }, 380);
-    };
-    const enter = () => { if (stageRef.current === "hover") clearTimeout(hoverT.current); };
-    document.documentElement.addEventListener("mouseleave", leave);
-    document.documentElement.addEventListener("mouseenter", enter);
-    return () => { document.documentElement.removeEventListener("mouseleave", leave); document.documentElement.removeEventListener("mouseenter", enter); };
+    let inTicks = 0, outTicks = 0, busy = false;
+    const id = window.setInterval(async () => {
+      const st = stageRef.current;
+      if (busy || moving.current || down.current || (st !== "compact" && st !== "hover")) { inTicks = outTicks = 0; return; }
+      busy = true;
+      try {
+        const [c, p, z, sf] = await Promise.all([cursorPosition(), win.outerPosition(), win.outerSize(), win.scaleFactor()]);
+        const a = anchor.current ?? { x: p.x, y: p.y };
+        const [cw, ch] = dimsOf("compact");
+        const inBody = c.x >= a.x && c.x < a.x + cw * sf && c.y >= a.y && c.y < a.y + ch * sf;
+        const inWin = c.x >= p.x && c.x < p.x + z.width && c.y >= p.y && c.y < p.y + z.height;
+        if (st === "compact") {
+          inTicks = inBody ? inTicks + 1 : 0;
+          if (inTicks >= 2) { inTicks = 0; setStage("hover"); }
+        } else {
+          outTicks = inWin ? 0 : outTicks + 1;
+          if (outTicks >= 3) { outTicks = 0; setStage("compact"); }
+        }
+      } catch { /* fenêtre en cours de changement */ } finally { busy = false; }
+    }, 120);
+    return () => clearInterval(id);
   }, []);
 
   // ---------- menu : se ferme si on clique ailleurs ou Échap ----------
@@ -314,12 +325,15 @@ export default function PlumoDesk() {
       style={{ ["--pc" as string]: hue[1], ["--pc2" as string]: hue[0], ["--pc3" as string]: hue[2] }}>
       {stage === "hover" && (
         <div className="pd-quick">
-          {label && <span className="pd-quick-label">{label}</span>}
-          <div className="pd-quick-row">
+          {label && <span className="pd-quick-label" role="tooltip">{label}</span>}
+          <div className="pd-quick-row" role="group" aria-label="Actions rapides">
             {quick.map((q) => (
-              <button key={q.label} className="pd-qbtn" onClick={q.run} onMouseEnter={() => setLabel(q.label)} onMouseLeave={() => setLabel("")} aria-label={q.label}>
+              <button key={q.label} className="pd-qbtn" onClick={q.run}
+                onMouseEnter={() => setLabel(q.label)} onMouseLeave={() => setLabel("")}
+                onFocus={() => setLabel(q.label)} onBlur={() => setLabel("")}
+                aria-label={q.late ? `${q.label}, ${q.badge} en retard` : q.label}>
                 {q.icon}
-                {!!q.badge && <i className={q.late ? "late" : ""}>{q.badge}</i>}
+                {!!q.badge && <span className={`pd-qcount ${q.late ? "late" : ""}`} aria-hidden="true">{q.badge > 99 ? "99+" : q.badge}</span>}
               </button>
             ))}
           </div>
@@ -327,12 +341,14 @@ export default function PlumoDesk() {
       )}
 
       {stage === "say" && say && (
-        <div className={`pd-bubble k-${say.kind}`} onMouseEnter={() => { overSay.current = true; }} onMouseLeave={() => { overSay.current = false; }}>
+        <section className={`pd-bubble k-${say.kind}`} aria-label={say.kind === "reminder" ? "Rappel" : "Notification de Plume"}
+          onMouseEnter={() => { overSay.current = true; }} onMouseLeave={() => { overSay.current = false; }}>
           <div className="pd-bubble-top">
-            <span className="pd-bubble-ico">{say.kind === "reminder" ? <Bell size={16} /> : say.kind === "done" ? <PartyPopper size={16} /> : <Sun size={16} />}</span>
-            <div className="pd-bubble-txt">
-              <b>{say.text}</b>
-              {say.sub && <span>{say.sub}</span>}
+            <span className="pd-bubble-ico" aria-hidden="true">{say.kind === "reminder" ? <Bell size={17} /> : say.kind === "done" ? <Check size={18} /> : <Sun size={18} />}</span>
+            <div className="pd-bubble-txt" role="status">
+              <span className="pd-caption">{say.kind === "reminder" ? "Rappel" : say.kind === "done" ? "Liste terminée" : name}</span>
+              <strong>{say.text}</strong>
+              {say.sub && <p>{say.sub}</p>}
             </div>
             <button className="pd-x" aria-label="Fermer" onClick={() => answer(() => {})}><X size={14} /></button>
           </div>
@@ -341,56 +357,60 @@ export default function PlumoDesk() {
               <button key={a.label} className={a.primary ? "primary" : ""} onClick={() => answer(a.run)}>{a.icon}{a.label}</button>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
       {stage === "panel" && (
         <div className="pd-panel">
           {view === "menu" && (
             <>
-              <div className="pd-hero">
-                <div>
-                  <b>{greet()} !</b>
-                  <span>{name} · {new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}</span>
+              <header className="pd-hero">
+                <div className="pd-heading">
+                  <h1>{greet()}</h1>
+                  <span>{new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}</span>
                 </div>
                 <button className="pd-x" aria-label="Fermer" onClick={() => setStage("compact")}><X size={15} /></button>
+              </header>
+              <div className="pd-content">
+                <div className="pd-stats" role="group" aria-label="Aperçu">
+                  <button className={`pd-stat ${lateNotes.length ? "late" : ""}`} onClick={() => setView("tasks")}>
+                    <strong>{lateNotes.length}</strong><Bell size={14} /><span>En retard</span>
+                  </button>
+                  <button className="pd-stat" onClick={() => setView("tasks")}>
+                    <strong>{todo}</strong><ListTodo size={14} /><span>À faire</span>
+                  </button>
+                  <button className="pd-stat" onClick={go(() => api.hub())}>
+                    <strong>{live.filter((n) => n.open).length}</strong><Square size={14} /><span>Ouvertes</span>
+                  </button>
+                </div>
+                <div className="pd-tiles" role="group" aria-label="Actions principales">
+                  <button className="primary" onClick={go(() => api.create())}><Plus size={16} /><span>Nouvelle note</span></button>
+                  <button onClick={go(() => api.hub())}><Search size={15} /><span>Mes notes</span></button>
+                  <button onClick={() => runBrief("day")}><Sun size={15} /><span>Ma journée</span></button>
+                  <button onClick={() => runBrief("week")}><CalendarDays size={15} /><span>Ma semaine</span></button>
+                </div>
+                <div className="pd-list-actions" role="group" aria-label="Autres actions">
+                  <button onClick={go(() => { hidden ? api.showAll() : api.hideAll(); setHidden(!hidden); })}>
+                    {hidden ? <Eye size={15} /> : <EyeOff size={15} />} {hidden ? "Afficher les notes" : "Masquer les notes"}
+                  </button>
+                  <button onClick={go(() => invoke("arrange_notes"))}><LayoutGrid size={15} /> Ranger les notes</button>
+                  <button onClick={() => setTip(TIPS[Math.floor(Math.random() * TIPS.length)])}><Lightbulb size={15} /> Une astuce</button>
+                  <button onClick={go(async () => { await api.hub(); setTimeout(() => emit("show-tour"), 700); })}><MapIcon size={15} /> Visite guidée</button>
+                </div>
+                {tip && <div className="pd-tip" role="status"><Lightbulb size={14} /><span>{tip}</span></div>}
               </div>
-              <div className="pd-stats">
-                <button className={`pd-stat ${lateNotes.length ? "late" : ""}`} onClick={() => setView("tasks")}>
-                  <Bell size={15} /><b>{lateNotes.length}</b><span>en retard</span>
-                </button>
-                <button className="pd-stat" onClick={() => setView("tasks")}>
-                  <ListTodo size={15} /><b>{todo}</b><span>à faire</span>
-                </button>
-                <button className="pd-stat" onClick={go(() => api.hub())}>
-                  <Square size={15} /><b>{live.filter((n) => n.open).length}</b><span>ouvertes</span>
-                </button>
-              </div>
-              {tip && <div className="pd-tip"><Lightbulb size={14} /><span>{tip}</span></div>}
-              <div className="pd-tiles">
-                <button onClick={go(() => api.create())}><Plus size={18} /><span>Nouvelle note</span></button>
-                <button onClick={() => runBrief("day")}><Sun size={18} /><span>Ma journée</span></button>
-                <button onClick={() => runBrief("week")}><CalendarDays size={18} /><span>Ma semaine</span></button>
-                <button onClick={go(() => api.hub())}><Search size={18} /><span>Toutes les notes</span></button>
-              </div>
-              <div className="pd-list-actions">
-                <button onClick={go(() => { hidden ? api.showAll() : api.hideAll(); setHidden(!hidden); })}>
-                  {hidden ? <Eye size={15} /> : <EyeOff size={15} />} {hidden ? "Afficher les notes" : "Masquer les notes"}
-                </button>
-                <button onClick={go(() => invoke("arrange_notes"))}><LayoutGrid size={15} /> Ranger les notes</button>
-                <button onClick={() => setTip(TIPS[Math.floor(Math.random() * TIPS.length)])}><Lightbulb size={15} /> Une astuce</button>
-                <button onClick={go(async () => { await api.hub(); setTimeout(() => emit("show-tour"), 700); })}><MapIcon size={15} /> Visite guidée</button>
-              </div>
-              <div className="pd-foot">
-                <div className="pd-size" title={`Taille de ${name}`}>
-                  <Minus size={12} />
+              <footer className="pd-foot">
+                <div className="pd-size" role="group" aria-label={`Taille de ${name}`}>
+                  <span>Taille</span>
                   {(["s", "m", "l"] as Size[]).map((k) => (
-                    <button key={k} className={size === k ? "on" : ""} onClick={() => resize(k)} aria-label={`Taille ${k}`}><i className={`d-${k}`} /></button>
+                    <button key={k} onClick={() => resize(k)} aria-pressed={size === k}
+                      aria-label={{ s: "Petite taille", m: "Taille moyenne", l: "Grande taille" }[k]}>
+                      <span className={`pd-size-dot d-${k}`} />
+                    </button>
                   ))}
-                  <Plus size={12} />
                 </div>
                 <button className="pd-quiet" onClick={() => setPlumo(false)} title="Réactivable depuis l'icône Plume de la barre des tâches">Ranger {name}</button>
-              </div>
+              </footer>
             </>
           )}
 
@@ -398,22 +418,24 @@ export default function PlumoDesk() {
             <>
               <div className="pd-subhead">
                 <button className="pd-back" aria-label="Retour" onClick={() => setView("menu")}><ArrowLeft size={15} /></button>
-                <b>À faire</b>
+                <h1>À faire</h1>
               </div>
               <div className="pd-list">
+                {!!lateNotes.length && <h2 className="pd-list-label">Rappels en retard</h2>}
                 {lateNotes.map((n) => (
                   <button key={"r" + n.id} className="pd-task late" onClick={go(() => api.open(n.id))}>
                     <Bell size={14} />
-                    <span><b>{titleOf(n)}</b><small>Rappel {lateBy(n.reminder!)}</small></span>
+                    <span><strong>{titleOf(n)}</strong><small>{lateBy(n.reminder!)}</small></span>
                   </button>
                 ))}
+                {!!tasks.length && <h2 className="pd-list-label">Tâches ouvertes</h2>}
                 {tasks.map((t, i) => (
                   <button key={i} className={`pd-task ${t.late ? "late-note" : ""}`} onClick={go(() => api.open(t.noteId))} title={`Ouvrir « ${t.note} »`}>
                     <Square size={14} />
-                    <span>{t.text}<small>{t.note}</small></span>
+                    <span><strong>{t.text}</strong><small>{t.note}</small></span>
                   </button>
                 ))}
-                {!lateNotes.length && !tasks.length && <div className="pd-empty">Rien à faire, profite !</div>}
+                {!lateNotes.length && !tasks.length && <div className="pd-empty"><Check size={20} />Tout est à jour.</div>}
               </div>
             </>
           )}
@@ -422,12 +444,14 @@ export default function PlumoDesk() {
             <>
               <div className="pd-subhead">
                 <button className="pd-back" aria-label="Retour" onClick={() => setView("menu")}><ArrowLeft size={15} /></button>
-                <b>{brief.kind === "day" ? "Ma journée" : "Ma semaine"}</b>
+                <h1>{brief.kind === "day" ? "Ma journée" : "Ma semaine"}</h1>
               </div>
-              <div className="pd-brief">
+              <div className="pd-brief" aria-busy={brief.busy}>
                 {brief.err ? <span className="pd-brief-err">{brief.err}</span>
-                  : brief.text ? clean(brief.text)
-                  : <span className="pd-brief-wait"><Loader2 size={14} className="spin" /> {name} réfléchit…</span>}
+                  : brief.text ? clean(brief.text).split("\n").map((line, i) => (
+                    <p key={i} className={line.startsWith("- ") ? "pd-brief-item" : undefined}>{line}</p>
+                  ))
+                  : <span className="pd-brief-wait"><Loader2 size={14} /> {name} prépare le récapitulatif…</span>}
               </div>
               {!brief.busy && !brief.err && (
                 <button className="pd-brief-again" onClick={() => runBrief(brief.kind === "day" ? "week" : "day")}>
@@ -440,7 +464,6 @@ export default function PlumoDesk() {
       )}
 
       <div className="pd-body" style={{ width: BW, height: BH }}
-        onMouseEnter={enterBody}
         onMouseDown={(e) => { if (e.button === 0) down.current = { x: e.screenX, y: e.screenY, dragged: false }; }}
         onMouseMove={(e) => {
           const d = down.current;
@@ -451,7 +474,14 @@ export default function PlumoDesk() {
         onWheel={(e) => { if (!e.ctrlKey) return; const order: Size[] = ["s", "m", "l"]; const i = order.indexOf(size) + (e.deltaY < 0 ? 1 : -1); if (order[i]) resize(order[i]); }}
         title={stage === "compact" ? `${name} — survole pour les actions, clique pour le menu, Ctrl+molette pour la taille` : undefined}>
         <Mascot mood={mood} size={m} onPoke={poke} />
-        {(todo > 0 || lateNotes.length > 0) && stage === "compact" && <span className={`pd-badge ${lateNotes.length ? "late" : ""}`}>{lateNotes.length ? <Bell size={10} /> : todo}</span>}
+        {(todo > 0 || lateNotes.length > 0) && stage === "compact" && (
+          <span className={`pd-badge ${lateNotes.length ? "late" : ""}`}
+            role="img" aria-label={lateNotes.length
+              ? `${lateNotes.length} rappel${lateNotes.length > 1 ? "s" : ""} en retard`
+              : `${todo} tâche${todo > 1 ? "s" : ""} à faire`}>
+            {lateNotes.length ? <Bell size={10} /> : todo > 99 ? "99+" : todo}
+          </span>
+        )}
       </div>
     </div>
   );

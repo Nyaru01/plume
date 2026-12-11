@@ -204,11 +204,13 @@ pub struct Settings {
     pub avatar_name: String,
     /// Taille du compagnon : "s", "m" ou "l".
     pub plumo_size: String,
+    /// Dossier où l'IA range ses modèles ("" = dossier par défaut d'Ollama).
+    pub ai_models_dir: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { initialized: false, theme: "system".into(), default_color: "paper".into(), font_size: 15, ai_url: String::new(), ai_model: String::new(), show_plumo: true, magnets: true, tour_done: false, plumo_x: -1.0, plumo_y: -1.0, sync_dir: String::new(), avatar: "plumo".into(), avatar_color: "violet".into(), avatar_name: String::new(), plumo_size: "m".into() }
+        Settings { initialized: false, theme: "system".into(), default_color: "paper".into(), font_size: 15, ai_url: String::new(), ai_model: String::new(), show_plumo: true, magnets: true, tour_done: false, plumo_x: -1.0, plumo_y: -1.0, sync_dir: String::new(), avatar: "plumo".into(), avatar_color: "violet".into(), avatar_name: String::new(), plumo_size: "m".into(), ai_models_dir: String::new() }
     }
 }
 
@@ -1198,8 +1200,88 @@ fn total_ram_gb() -> f32 {
     0.0
 }
 
+/// Option qualité (Q4_K_M, 6 Go) : plus juste en français, mais demande plus de mémoire.
+const AI_QUALITY: (&str, &str, f32) = ("ministral-3:8b", "Ministral 3 8B", 6.0);
+
+/// 16 Go de RAM ou plus : Ministral 3 8B ; sinon Qwen 3 4B, plus léger.
 fn recommended() -> (&'static str, &'static str, f32) {
-    AI_STANDARD
+    if total_ram_gb() >= 15.0 { AI_QUALITY } else { AI_STANDARD }
+}
+
+fn run_hidden(exe: &str, args: &[&str]) {
+    let mut c = std::process::Command::new(exe);
+    c.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let _ = c.status();
+}
+
+fn ollama_exe() -> Option<PathBuf> {
+    let p = PathBuf::from(std::env::var("LOCALAPPDATA").ok()?).join("Programs").join("Ollama").join("ollama.exe");
+    p.exists().then_some(p)
+}
+
+/// Dossier des modèles : celui choisi dans Plume, sinon celui d'Ollama par défaut.
+fn models_dir(st: &S<'_>) -> PathBuf {
+    let d = st.db.lock().unwrap().settings.ai_models_dir.clone();
+    if !d.trim().is_empty() {
+        return PathBuf::from(d);
+    }
+    std::env::var("OLLAMA_MODELS").map(PathBuf::from).unwrap_or_else(|_| {
+        PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join(".ollama").join("models")
+    })
+}
+
+/// Ferme l'application Ollama (sa fenêtre d'accueil, son icône) et son serveur.
+fn kill_ollama() {
+    run_hidden("taskkill", &["/F", "/IM", "ollama app.exe"]);
+    run_hidden("taskkill", &["/F", "/IM", "ollama.exe"]);
+}
+
+/// Mis à vrai par « Arrêter l'IA » : on ne relance pas Ollama juste pour afficher les réglages.
+static AI_STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Plume fait tourner Ollama lui-même, en arrière-plan et sans fenêtre.
+/// Si Ollama répond déjà, on ne touche à rien.
+async fn ensure_server(st: &S<'_>) -> bool {
+    let (url, _) = ai_base(st);
+    AI_STOPPED.store(false, std::sync::atomic::Ordering::Relaxed);
+    if ai_list(&url).await.is_ok() {
+        return true;
+    }
+    if !url.contains("localhost") && !url.contains("127.0.0.1") {
+        return false; // serveur distant : pas à nous de le lancer
+    }
+    let Some(exe) = ollama_exe() else { return false };
+    run_hidden("taskkill", &["/F", "/IM", "ollama app.exe"]);
+    let mut c = std::process::Command::new(exe);
+    c.arg("serve").env("OLLAMA_MODELS", models_dir(st));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    if c.spawn().is_err() {
+        return false;
+    }
+    for _ in 0..40 {
+        let _ = tauri::async_runtime::spawn_blocking(|| std::thread::sleep(Duration::from_millis(250))).await;
+        if ai_list(&url).await.is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+/// L'installateur d'Ollama le met au démarrage de Windows et ouvre sa fenêtre d'accueil :
+/// Plume s'en occupe lui-même, donc on retire ce raccourci (Ollama reste installé).
+fn quiet_ollama_autostart() {
+    if let Ok(a) = std::env::var("APPDATA") {
+        let _ = fs::remove_file(PathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs\Startup\Ollama.lnk"));
+    }
 }
 
 fn ai_base(st: &S) -> (String, String) {
@@ -1256,6 +1338,14 @@ struct AiStatus {
     rec_model: String,
     rec_label: String,
     rec_size_gb: f32,
+    installed: bool,
+    models_dir: String,
+    /// modèles installés avec leur taille (octets)
+    sizes: Vec<(String, u64)>,
+    /// modèles chargés en mémoire en ce moment
+    loaded: Vec<String>,
+    catalog: Vec<(String, String, f32)>,
+    stopped: bool,
 }
 
 #[tauri::command]
@@ -1266,9 +1356,23 @@ async fn ai_status(app: AppHandle) -> AiStatus {
     let base = AiStatus {
         ok: false, models: vec![], model: String::new(), error: None, ram_gb: total_ram_gb(),
         rec_model: rec_model.into(), rec_label: rec_label.into(), rec_size_gb,
+        installed: ollama_exe().is_some(), models_dir: models_dir(&st).to_string_lossy().into_owned(),
+        sizes: vec![], loaded: vec![], stopped: false,
+        catalog: [AI_STANDARD, AI_QUALITY].iter().map(|(a, b, c)| (a.to_string(), b.to_string(), *c)).collect(),
     };
+    let stopped = AI_STOPPED.load(std::sync::atomic::Ordering::Relaxed);
+    if !stopped {
+        ensure_server(&st).await;
+    }
+    let base = AiStatus { stopped: stopped && base.installed, ..base };
     match ai_list(&url).await {
-        Ok(models) => AiStatus { ok: true, model: choose(&models, &wanted).unwrap_or_default(), models, ..base },
+        Ok(models) => {
+            let tags: Value = match ai_client(4).get(format!("{url}/api/tags")).send().await { Ok(r) => r.json().await.unwrap_or_default(), Err(_) => Value::Null };
+            let sizes = tags["models"].as_array().map(|a| a.iter().filter_map(|m| Some((m["name"].as_str()?.to_string(), m["size"].as_u64().unwrap_or(0)))).collect()).unwrap_or_default();
+            let ps: Value = match ai_client(4).get(format!("{url}/api/ps")).send().await { Ok(r) => r.json().await.unwrap_or_default(), Err(_) => Value::Null };
+            let loaded = ps["models"].as_array().map(|a| a.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect()).unwrap_or_default();
+            AiStatus { ok: true, model: choose(&models, &wanted).unwrap_or_default(), models, sizes, loaded, ..base }
+        }
         Err(e) => AiStatus { error: Some(e), ..base },
     }
 }
@@ -1276,6 +1380,7 @@ async fn ai_status(app: AppHandle) -> AiStatus {
 #[tauri::command]
 async fn ai_warmup(app: AppHandle) {
     let st = app.state::<Store>();
+    ensure_server(&st).await;
     let (url, wanted) = ai_base(&st);
     if let Ok(model) = ai_pick_model(&url, &wanted).await {
         let _ = ai_client(60)
@@ -1363,7 +1468,17 @@ async fn ai_install(app: AppHandle) -> Result<(), String> {
         return Err("L'installation d'Ollama n'a pas abouti. Réessaie, ou installe-le depuis ollama.com.".into());
     }
     emit("start", 0, 0);
-    // L'installateur lance normalement Ollama tout seul ; sinon on démarre le serveur nous-mêmes.
+    // L'installateur ouvre l'application Ollama et sa fenêtre d'accueil : on la ferme
+    // et Plume lance le serveur lui-même, sans fenêtre.
+    for _ in 0..20 {
+        let _ = tauri::async_runtime::spawn_blocking(|| std::thread::sleep(Duration::from_millis(500))).await;
+        if ai_list(&url).await.is_ok() { break; }
+    }
+    kill_ollama();
+    quiet_ollama_autostart();
+    if ensure_server(&st).await {
+        return Ok(());
+    }
     for i in 0..60 {
         if ai_list(&url).await.is_ok() {
             return Ok(());
@@ -1385,10 +1500,95 @@ async fn ai_install(app: AppHandle) -> Result<(), String> {
     }
     Err("Ollama est installé mais ne démarre pas. Redémarre le PC puis réessaie.".into())
 }
+/// Supprime un modèle téléchargé (libère la place sur le disque).
+#[tauri::command]
+async fn ai_delete(app: AppHandle, model: String) -> Result<(), String> {
+    let st = app.state::<Store>();
+    ensure_server(&st).await;
+    let (url, _) = ai_base(&st);
+    let r = ai_client(30).delete(format!("{url}/api/delete")).json(&serde_json::json!({ "model": model })).send().await.map_err(|e| e.to_string())?;
+    if !r.status().is_success() {
+        return Err("Impossible de supprimer ce modèle.".into());
+    }
+    let mut db = st.db.lock().unwrap();
+    if db.settings.ai_model == model {
+        db.settings.ai_model = String::new();
+        st.persist(&db);
+    }
+    Ok(())
+}
+
+/// Arrête l'IA : décharge les modèles de la mémoire et ferme Ollama. Elle redémarre toute seule au prochain usage.
+#[tauri::command]
+async fn ai_stop(app: AppHandle) -> Result<(), String> {
+    let st = app.state::<Store>();
+    let (url, _) = ai_base(&st);
+    if let Ok(r) = ai_client(4).get(format!("{url}/api/ps")).send().await {
+        let v: Value = r.json().await.unwrap_or_default();
+        for m in v["models"].as_array().cloned().unwrap_or_default() {
+            if let Some(n) = m["name"].as_str() {
+                let _ = ai_client(10).post(format!("{url}/api/generate")).json(&serde_json::json!({ "model": n, "keep_alive": 0 })).send().await;
+            }
+        }
+    }
+    AI_STOPPED.store(true, std::sync::atomic::Ordering::Relaxed);
+    if url.contains("localhost") || url.contains("127.0.0.1") {
+        tauri::async_runtime::spawn_blocking(kill_ollama).await.map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Change le dossier des modèles : Ollama est arrêté, les modèles déjà téléchargés sont déplacés.
+#[tauri::command]
+async fn ai_set_models_dir(app: AppHandle, dir: String) -> Result<(), String> {
+    let st = app.state::<Store>();
+    let old = models_dir(&st);
+    let new = PathBuf::from(&dir);
+    if old == new {
+        return Ok(());
+    }
+    tauri::async_runtime::spawn_blocking(kill_ollama).await.map_err(|e| e.to_string())?;
+    let (o, n) = (old.clone(), new.clone());
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        fs::create_dir_all(&n).map_err(|e| e.to_string())?;
+        for sub in ["blobs", "manifests"] {
+            let (a, b) = (o.join(sub), n.join(sub));
+            if !a.exists() || b.exists() {
+                continue;
+            }
+            if fs::rename(&a, &b).is_err() {
+                copy_dir(&a, &b).map_err(|e| format!("Copie impossible : {e}"))?;
+                let _ = fs::remove_dir_all(&a);
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    {
+        let mut db = st.db.lock().unwrap();
+        db.settings.ai_models_dir = dir;
+        st.persist(&db);
+    }
+    ensure_server(&st).await;
+    Ok(())
+}
+
+fn copy_dir(a: &std::path::Path, b: &std::path::Path) -> std::io::Result<()> {
+    fs::create_dir_all(b)?;
+    for e in fs::read_dir(a)? {
+        let e = e?;
+        let t = b.join(e.file_name());
+        if e.file_type()?.is_dir() { copy_dir(&e.path(), &t)?; } else { fs::copy(e.path(), t)?; }
+    }
+    Ok(())
+}
+
 /// Télécharge un modèle via Ollama en émettant la progression ("ai-pull" : {status, completed, total}).
 #[tauri::command]
 async fn ai_pull(app: AppHandle, model: String) -> Result<(), String> {
     let st = app.state::<Store>();
+    ensure_server(&st).await;
     let (url, _) = ai_base(&st);
     let r = reqwest::Client::new()
         .post(format!("{url}/api/pull"))
@@ -1416,6 +1616,7 @@ async fn ai_run(app: AppHandle, window: tauri::Window, req: String, guide: Strin
     // un plumo.md dans le dossier des données remplace le guide intégré (personnalisation)
     let guide = fs::read_to_string(st.dir.join("plumo.md")).ok().filter(|g| !g.trim().is_empty()).unwrap_or(guide);
     let system = format!("{guide}\n\n## Ta tâche maintenant\n\n{task}");
+    ensure_server(&st).await;
     let (url, wanted) = ai_base(&st);
     let model = ai_pick_model(&url, &wanted).await?;
     let body = serde_json::json!({
@@ -1709,7 +1910,7 @@ pub fn run() {
             get_autostart, set_autostart, fx_enabled, data_dir, check_update, pending_update, install_update,
             reopen_last, duplicate_note, arrange_notes, snap_note, unlink_note,
             get_projects, save_project, delete_project, focus_project,
-            ai_status, ai_warmup, ai_run, ai_pull, ai_install, shift_below, save_attachment, open_attachment, sync::sync_info, sync::set_sync_dir, sync::open_onedrive,
+            ai_status, ai_warmup, ai_run, ai_pull, ai_install, ai_delete, ai_stop, ai_set_models_dir, shift_below, save_attachment, open_attachment, sync::sync_info, sync::set_sync_dir, sync::open_onedrive,
             list_backups, export_notes, import_notes, restore_backup, backup_now, set_plumo, unlink_group
         ])
         .build(tauri::generate_context!())

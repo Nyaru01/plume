@@ -403,17 +403,25 @@ function AvatarPicker({ s, up }: { s: Settings; up: (p: Partial<Settings>) => vo
     </div>
   );
 }
+type SetTab = "general" | "plumo" | "ai" | "data" | "keys";
+const SET_TABS: [SetTab, string][] = [["general", "Général"], ["plumo", "Compagnon"], ["ai", "IA"], ["data", "Synchro & sauvegarde"], ["keys", "Raccourcis"]];
 function SettingsPane() {
   const [s, setS] = useState<Settings | null>(null);
   const [auto, setAuto] = useState(false);
   const [dir, setDir] = useState("");
+  const [tab, setTab] = useState<SetTab>("general");
   useEffect(() => { api.settings().then(setS); api.autostart().then(setAuto); api.dataDir().then(setDir); }, []);
   if (!s) return null;
   const up = (p: Partial<Settings>) => { setS({ ...s, ...p }); api.setSettings(p); };
+  const T = (k: SetTab) => tab === k;
   return (
     <div className="settings">
       <div className="content-head"><h1>Réglages</h1></div>
-      <div className="settings-grid">
+      <div className="set-tabs" role="tablist">
+        {SET_TABS.map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{label}</button>)}
+      </div>
+      <div className={`settings-grid tab-${tab}`}>
+        {T("general") && (
         <section className="set-sec">
           <div className="side-label"><Cog size={13} /> Général</div>
           <Row title="Lancer au démarrage de Windows" sub="Tes notes réapparaissent à chaque ouverture de session.">
@@ -426,6 +434,8 @@ function SettingsPane() {
             <button className={`switch ${s.magnets !== false ? "on" : ""}`} onClick={() => up({ magnets: s.magnets === false })}><span /></button>
           </Row>
         </section>
+        )}
+        {T("plumo") && (
         <section className="set-sec">
           <div className="side-label"><PlumoIcon size={13} /> Ton compagnon</div>
           <AvatarPicker s={s} up={up} />
@@ -433,6 +443,8 @@ function SettingsPane() {
             <button className={`switch ${s.showPlumo !== false ? "on" : ""}`} onClick={() => { const on = s.showPlumo === false; setS({ ...s, showPlumo: on }); setPlumo(on); }}><span /></button>
           </Row>
         </section>
+        )}
+        {T("general") && (
         <section className="set-sec">
           <div className="side-label"><Monitor size={13} /> Apparence</div>
           <Row title="Thème" sub="Suit Windows par défaut.">
@@ -453,22 +465,32 @@ function SettingsPane() {
             <input type="range" min={12} max={20} value={s.fontSize} onChange={(e) => up({ fontSize: +e.target.value })} />
           </Row>
         </section>
+        )}
+        {T("ai") && (
         <section className="set-sec">
           <div className="side-label"><PlumoIcon size={13} /> Intelligence artificielle</div>
           <AiRow />
         </section>
+        )}
+        {T("data") && (
         <section className="set-sec">
           <div className="side-label"><Cloud size={13} /> Synchroniser entre plusieurs PC</div>
           <SyncPane />
         </section>
+        )}
+        {T("data") && (
         <section className="set-sec">
           <div className="side-label"><FolderOpen size={13} /> Sauvegarde de mes notes</div>
           <BackupPane dir={dir} />
         </section>
+        )}
+        {T("general") && (
         <section className="set-sec">
           <div className="side-label"><RefreshCw size={13} /> Mises à jour</div>
           <UpdateRow />
         </section>
+        )}
+        {T("keys") && (
         <section className="set-sec">
           <div className="side-label"><Keyboard size={13} /> Raccourcis</div>
           <div className="shortcuts">
@@ -477,6 +499,7 @@ function SettingsPane() {
               .map(([k, d]) => <div key={k} className="sc"><kbd>{k}</kbd><span>{d}</span></div>)}
           </div>
         </section>
+        )}
       </div>
     </div>
   );
@@ -622,16 +645,76 @@ function AiRow() {
   const load = () => { setSt(null); ai.status().then(setSt); };
   useEffect(load, []);
   const sub = !st ? "Recherche d'Ollama…"
-    : st.ok ? (st.models.length ? `Ollama connecté · modèle utilisé : ${st.model}. Clique sur Plumo en bas de chaque note.` : "Ollama est prêt, il reste à installer un modèle.")
+    : st.stopped ? "Arrêtée. Elle redémarre toute seule dès que tu t'en sers."
+    : st.ok ? (st.models.length ? "Prête. 100 % locale : tes notes ne quittent jamais ton PC." : "Ollama est prêt, il reste à installer un modèle.")
     : "Non installée. 100 % locale et gratuite : tes notes ne quittent jamais ton PC.";
   return (
     <>
       <Row title="Assistant IA (Ollama)" sub={sub}>
-        {st?.ok && st.models.length > 0 ? (
-          <Pick value={st.model} options={modelOptions(st.models, st.model)} onChange={(v) => { api.setSettings({ aiModel: v }); setSt({ ...st, model: v }); }} />
-        ) : <button className="pill" onClick={load} disabled={!st}>Actualiser</button>}
+        {st?.stopped ? <button className="pill" onClick={() => { setSt(null); ai.warmup().then(() => ai.status()).then(setSt); }}>Démarrer</button>
+          : <button className="pill" onClick={load} disabled={!st}>Actualiser</button>}
       </Row>
-      <div className="set-ai-setup"><AiSetup status={st} onChange={setSt} /></div>
+      {!st?.stopped && (!st?.ok || !st.models.length) && <div className="set-ai-setup"><AiSetup status={st} onChange={setSt} /></div>}
+      {st?.ok && <AiModels st={st} reload={() => ai.status().then(setSt)} />}
+    </>
+  );
+}
+const gb = (b: number) => `${(b / 1e9).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} Go`;
+function AiModels({ st, reload }: { st: AiStatus; reload: () => void }) {
+  const [busy, setBusy] = useState("");
+  const [pct, setPct] = useState<number | null>(null);
+  const [err, setErr] = useState("");
+  const tag = (m: string) => (m.includes(":") ? m : m + ":latest");
+  const size = (m: string) => st.sizes.find(([n]) => tag(n) === tag(m))?.[1];
+  const run = async (key: string, f: () => Promise<unknown>) => { setErr(""); setBusy(key); try { await f(); } catch (e) { setErr(String(e)); } finally { setBusy(""); setPct(null); reload(); } };
+  const install = (m: string) => run("pull:" + m, async () => {
+    const un = await listen<{ status: string; completed?: number; total?: number }>("ai-pull", (e) => { const { completed, total } = e.payload; if (total && total > 1e8) setPct(Math.round(((completed || 0) / total) * 100)); });
+    try { await ai.pull(m); } finally { un(); }
+  });
+  const remove = async (m: string, label: string) => {
+    if (!(await ask(`Supprimer ${label} ? Il libère ${gb(size(m) || 0)} sur le disque. Tu pourras le retélécharger plus tard.`, { title: "Supprimer le modèle", kind: "warning", okLabel: "Supprimer", cancelLabel: "Annuler" }))) return;
+    run("del:" + m, () => ai.remove(m));
+  };
+  const moveDir = async () => {
+    const d = await openDialog({ directory: true, title: "Dossier des modèles d'IA", defaultPath: st.modelsDir });
+    if (typeof d === "string") run("dir", () => ai.setModelsDir(d));
+  };
+  const others = st.sizes.filter(([n]) => !st.catalog.some(([c]) => tag(c) === tag(n)));
+  const rows: [string, string, number, string?][] = [...st.catalog.map(([m, l, g]) => [m, l, g * 1e9, m === "ministral-3:8b" ? "Meilleure rédaction · 16 Go de mémoire conseillés" : "Rapide · léger"] as [string, string, number, string]), ...others.map(([n, b]) => [n, n, b] as [string, string, number])];
+  const running = st.loaded.length > 0;
+  return (
+    <>
+      <div className="aim-list">
+        {rows.map(([m, label, bytes, hint]) => {
+          const have = size(m) !== undefined;
+          const used = have && tag(st.model) === tag(m);
+          return (
+            <div key={m} className={`aim ${used ? "used" : ""}`}>
+              <div className="aim-txt">
+                <b>{label}{used && <em>Utilisé</em>}</b>
+                <span>{hint ? hint + " · " : ""}{gb(have ? size(m)! : bytes)}{have ? "" : " à télécharger"}</span>
+                {busy === "pull:" + m && <div className="ai-bar"><i style={{ width: `${pct ?? 0}%` }} /></div>}
+              </div>
+              {have ? (
+                <div className="aim-btns">
+                  {!used && <button className="pill" disabled={!!busy} onClick={() => run("use:" + m, async () => { await api.setSettings({ aiModel: m }); })}>Utiliser</button>}
+                  <button className="pill aim-del" disabled={!!busy} onClick={() => remove(m, label)}>{busy === "del:" + m ? "Suppression…" : "Supprimer"}</button>
+                </div>
+              ) : <button className="pill" disabled={!!busy} onClick={() => install(m)}>{busy === "pull:" + m ? `${pct ?? 0} %` : "Télécharger"}</button>}
+            </div>
+          );
+        })}
+      </div>
+      <Row title="Dossier des modèles" sub={st.modelsDir}>
+        <div className="row-btns">
+          <button className="pill" onClick={() => revealItemInDir(st.modelsDir)}>Ouvrir</button>
+          <button className="pill" disabled={!!busy} onClick={moveDir}>{busy === "dir" ? "Déplacement…" : "Changer…"}</button>
+        </div>
+      </Row>
+      <Row title={running ? "L'IA est chargée en mémoire" : "L'IA est au repos"} sub={running ? "Elle libère la mémoire toute seule après 15 min sans servir. Tu peux l'arrêter tout de suite." : "Elle se relance toute seule quand tu t'en sers."}>
+        <button className="pill" disabled={!!busy} onClick={() => run("stop", () => ai.stop())}>{busy === "stop" ? "Arrêt…" : "Arrêter l'IA"}</button>
+      </Row>
+      {err && <p className="ai-err">{err}</p>}
     </>
   );
 }

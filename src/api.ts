@@ -81,12 +81,15 @@ export const groupColor = (g: string) => {
   return `hsl(${h} 70% 58%)`;
 };
 
-export type AiStatus = { ok: boolean; models: string[]; model: string; error: string | null; ramGb: number; recModel: string; recLabel: string; recSizeGb: number };
+export type AiStatus = { ok: boolean; models: string[]; model: string; error: string | null; ramGb: number; recModel: string; recLabel: string; recSizeGb: number; installed: boolean; modelsDir: string; sizes: [string, number][]; loaded: string[]; catalog: [string, string, number][]; stopped: boolean };
 export const ai = {
   status: () => invoke<AiStatus>("ai_status"),
   warmup: () => invoke<void>("ai_warmup").catch(() => {}),
   pull: (model: string) => invoke<void>("ai_pull", { model }),
   install: () => invoke<void>("ai_install"),
+  remove: (model: string) => invoke<void>("ai_delete", { model }),
+  stop: () => invoke<void>("ai_stop"),
+  setModelsDir: (dir: string) => invoke<void>("ai_set_models_dir", { dir }),
   run: (req: string, guide: string, task: string, text: string) => invoke<string>("ai_run", { req, guide, task, text }),
 };
 
