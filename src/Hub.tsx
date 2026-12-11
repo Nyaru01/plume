@@ -391,6 +391,14 @@ function AvatarPicker({ s, up }: { s: Settings; up: (p: Partial<Settings>) => vo
           <span>Son prénom</span>
           <input value={name} maxLength={18} placeholder="Plumo" onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
         </label>
+        <div className="av-name">
+          <span>Taille</span>
+          <div className="seg">
+            {([["s", "Petit"], ["m", "Moyen"], ["l", "Grand"]] as const).map(([k, l]) => (
+              <button key={k} className={(s.plumoSize || "m") === k ? "on" : ""} onClick={() => up({ plumoSize: k })}>{l}</button>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );

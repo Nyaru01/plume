@@ -202,11 +202,13 @@ pub struct Settings {
     pub avatar: String,
     pub avatar_color: String,
     pub avatar_name: String,
+    /// Taille du compagnon : "s", "m" ou "l".
+    pub plumo_size: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { initialized: false, theme: "system".into(), default_color: "paper".into(), font_size: 15, ai_url: String::new(), ai_model: String::new(), show_plumo: true, magnets: true, tour_done: false, plumo_x: -1.0, plumo_y: -1.0, sync_dir: String::new(), avatar: "plumo".into(), avatar_color: "violet".into(), avatar_name: String::new() }
+        Settings { initialized: false, theme: "system".into(), default_color: "paper".into(), font_size: 15, ai_url: String::new(), ai_model: String::new(), show_plumo: true, magnets: true, tour_done: false, plumo_x: -1.0, plumo_y: -1.0, sync_dir: String::new(), avatar: "plumo".into(), avatar_color: "violet".into(), avatar_name: String::new(), plumo_size: "m".into() }
     }
 }
 
@@ -473,6 +475,10 @@ fn update_note(app: AppHandle, st: S, id: String, patch: Value) -> Result<(), St
     }
     let _ = app.emit_to("hub", "notes-changed", ());
     let _ = app.emit_to("plumo", "notes-changed", ());
+    // changé ailleurs (compagnon, hub) : la fenêtre de la note se met à jour (rappel, couleur…)
+    if ["reminder", "reminded", "repeat", "color", "project"].iter().any(|k| patch.get(*k).is_some()) {
+        let _ = app.emit_to(format!("note-{id}").as_str(), "note-external", ());
+    }
     Ok(())
 }
 
@@ -1606,6 +1612,8 @@ fn reminder_loop(app: AppHandle) {
             let (h, n2) = (app.clone(), n.clone());
             let _ = app.run_on_main_thread(move || open_note_window(&h, &n2));
             let _ = app.emit_to(format!("note-{}", n.id).as_str(), "note-external", ());
+            let title: String = n.text.lines().find(|l| !l.trim().is_empty()).unwrap_or("Note").chars().take(80).collect();
+            let _ = app.emit_to("plumo", "reminder-fired", serde_json::json!({ "id": n.id, "title": title, "repeat": n.repeat }));
             let _ = app.emit("notes-changed", ());
         }
     });
