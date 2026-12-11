@@ -117,6 +117,11 @@ export function AiButton({ editor }: { editor: Editor | null }) {
   const [q, setQ] = useState("");
   const [copied, setCopied] = useState(false);
   const [live, setLive] = useState("");
+  const [phase, setPhase] = useState("");
+  const [seen, setSeen] = useState<string[]>([]);
+  const [t0, setT0] = useState(0);
+  const [, tick] = useState(0);
+  useEffect(() => { if (!busy) return; const id = setInterval(() => tick((n) => n + 1), 500); return () => clearInterval(id); }, [busy]);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -146,9 +151,11 @@ export function AiButton({ editor }: { editor: Editor | null }) {
         : a.prompt);
       const input = a.mode === "ask" ? `Note :\n${text}\n\nQuestion : ${question}` : text;
       const req = Math.random().toString(36).slice(2);
-      const un = await listen<{ req: string; text: string }>("ai-chunk", (e) => { if (e.payload.req === req) setLive(e.payload.text); });
+      setPhase("read"); setSeen([]); setT0(Date.now());
+      const un = await listen<{ req: string; text: string }>("ai-chunk", (e) => { if (e.payload.req === req) { setLive(e.payload.text); setPhase("write"); } });
+      const un2 = await listen<{ req: string; phase: string }>("ai-phase", (e) => { if (e.payload.req === req) { setPhase(e.payload.phase); setSeen((s) => [...s, e.payload.phase]); } });
       let out = "";
-      try { out = await ai.run(req, GUIDE, task, input); } finally { un(); setLive(""); }
+      try { out = await ai.run(req, GUIDE, task, input); } finally { un(); un2(); setLive(""); setPhase(""); }
       if (!out) throw "Réponse vide.";
       setRes({ action: a, text: a.mode === "title" ? out.split("\n")[0].replace(/^#+\s*|["«»]/g, "").trim() : out, range });
     } catch (e) {
@@ -209,21 +216,25 @@ export function AiButton({ editor }: { editor: Editor | null }) {
                 {sel ? "Sur la sélection" : "Sur toute la note"}
                 {status?.model && <span className="ai-model">{status.model}</span>}
               </div>
-              <div className="ai-list">
-                {ACTIONS.map((a) => (
-                  <button key={a.id} disabled={!!busy || !status} onClick={() => run(a)} className={busy === a.id ? "busy" : ""}>
-                    {busy === a.id ? <Loader2 size={14} className="spin" /> : a.icon}
-                    {a.label}
-                  </button>
-                ))}
-              </div>
-              <form className="ai-ask" onSubmit={(e) => { e.preventDefault(); if (q.trim()) run(ask, q.trim()); }}>
-                <input placeholder="Poser une question sur la note…" value={q} onChange={(e) => setQ(e.target.value)} disabled={!!busy || !status} />
-                <button type="submit" disabled={!q.trim() || !!busy}>{busy === "ask" ? <Loader2 size={13} className="spin" /> : <ArrowUp size={13} />}</button>
-              </form>
-              {busy && (live
-                ? <div className="ai-preview ai-live">{live}<span className="ai-caret" /></div>
-                : <div className="ai-wait">Plumo réfléchit…</div>)}
+              {busy ? (
+                <>
+                  <div className="ai-head"><Loader2 size={14} className="spin" />{ACTIONS.find((a) => a.id === busy)?.label ?? "Réponse à ta question"}</div>
+                  <AiProgress phase={phase} seen={seen} since={t0} model={status?.model || ""} words={live.trim() ? live.trim().split(/\s+/).length : 0} />
+                  {live && <div className="ai-preview ai-live">{live}<span className="ai-caret" /></div>}
+                </>
+              ) : (
+                <>
+                  <div className="ai-list">
+                    {ACTIONS.map((a) => (
+                      <button key={a.id} disabled={!status} onClick={() => run(a)}>{a.icon}{a.label}</button>
+                    ))}
+                  </div>
+                  <form className="ai-ask" onSubmit={(e) => { e.preventDefault(); if (q.trim()) run(ask, q.trim()); }}>
+                    <input placeholder="Poser une question sur la note…" value={q} onChange={(e) => setQ(e.target.value)} disabled={!status} />
+                    <button type="submit" disabled={!q.trim()}><ArrowUp size={13} /></button>
+                  </form>
+                </>
+              )}
               {err && <div className="ai-err">{err}</div>}
             </>
           )}
@@ -366,6 +377,35 @@ export function AiSetup({ status, onChange, compact }: { status: AiStatus | null
         </>
       )}
       {err && <div className="ai-err">{err}</div>}
+    </div>
+  );
+}
+
+const PHASES: [string, string][] = [["start", "Démarrage de l'IA"], ["load", "Chargement du modèle en mémoire"], ["read", "Lecture de la note"], ["write", "Écriture"]];
+/** Où en est l'IA : étapes, temps écoulé, mots écrits. */
+function AiProgress({ phase, seen, since, model, words }: { phase: string; seen: string[]; since: number; model: string; words: number }) {
+  const cur = PHASES.findIndex(([k]) => k === phase);
+  const secs = since ? Math.floor((Date.now() - since) / 1000) : 0;
+  const steps = PHASES.filter(([k], i) => i >= 2 || seen.includes(k));
+  const hint = phase === "load" ? `${model.split(":")[0]} se charge, seulement au premier usage (jusqu'à 30 s).`
+    : phase === "read" && secs > 6 ? "Les longues notes prennent un peu plus de temps."
+    : phase === "start" ? "Ollama se lance en arrière-plan." : "";
+  return (
+    <div className="ai-prog">
+      <div className="ai-prog-steps">
+        {steps.map(([k, label]) => {
+          const i = PHASES.findIndex(([kk]) => kk === k);
+          const st = i < cur ? "done" : i === cur ? "now" : "todo";
+          return (
+            <div key={k} className={`ai-step ${st}`}>
+              <span className="ai-dot">{st === "done" ? <Check size={10} strokeWidth={3} /> : st === "now" ? <Loader2 size={11} className="spin" /> : null}</span>
+              <span>{label}{k === "write" && st === "now" && words ? ` · ${words} mot${words > 1 ? "s" : ""}` : ""}</span>
+            </div>
+          );
+        })}
+        <span className="ai-time">{secs} s</span>
+      </div>
+      {hint && <div className="ai-prog-hint">{hint}</div>}
     </div>
   );
 }

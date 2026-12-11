@@ -1500,6 +1500,23 @@ async fn ai_install(app: AppHandle) -> Result<(), String> {
     }
     Err("Ollama est installé mais ne démarre pas. Redémarre le PC puis réessaie.".into())
 }
+/// Déplace et redimensionne la fenêtre du compagnon en une seule fois (pas d'image intermédiaire qui « saute »).
+#[tauri::command]
+fn plumo_bounds(window: tauri::WebviewWindow, x: i32, y: i32, w: i32, h: i32) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+        unsafe { SetWindowPos(hwnd.0 as _, std::ptr::null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE) };
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    {
+        window.set_position(tauri::PhysicalPosition::new(x, y)).map_err(|e| e.to_string())?;
+        window.set_size(tauri::PhysicalSize::new(w as u32, h as u32)).map_err(|e| e.to_string())
+    }
+}
+
 /// Supprime un modèle téléchargé (libère la place sur le disque).
 #[tauri::command]
 async fn ai_delete(app: AppHandle, model: String) -> Result<(), String> {
@@ -1616,9 +1633,23 @@ async fn ai_run(app: AppHandle, window: tauri::Window, req: String, guide: Strin
     // un plumo.md dans le dossier des données remplace le guide intégré (personnalisation)
     let guide = fs::read_to_string(st.dir.join("plumo.md")).ok().filter(|g| !g.trim().is_empty()).unwrap_or(guide);
     let system = format!("{guide}\n\n## Ta tâche maintenant\n\n{task}");
+    let label = window.label().to_string();
+    let phase = |p: &str| { let _ = app.emit_to(label.as_str(), "ai-phase", serde_json::json!({ "req": req, "phase": p })); };
+    {
+        let (url, _) = ai_base(&st);
+        if ai_list(&url).await.is_err() { phase("start"); }
+    }
     ensure_server(&st).await;
     let (url, wanted) = ai_base(&st);
     let model = ai_pick_model(&url, &wanted).await?;
+    // modèle pas encore en mémoire : on le charge d'abord, pour pouvoir dire où on en est
+    let ps: Value = match ai_client(4).get(format!("{url}/api/ps")).send().await { Ok(r) => r.json().await.unwrap_or_default(), Err(_) => Value::Null };
+    let loaded = ps["models"].as_array().map(|a| a.iter().any(|m| m["name"].as_str() == Some(model.as_str()))).unwrap_or(false);
+    if !loaded {
+        phase("load");
+        let _ = ai_client(180).post(format!("{url}/api/generate")).json(&serde_json::json!({ "model": model, "keep_alive": "15m" })).send().await;
+    }
+    phase("read");
     let body = serde_json::json!({
         "model": model,
         "stream": true,
@@ -1640,7 +1671,6 @@ async fn ai_run(app: AppHandle, window: tauri::Window, req: String, guide: Strin
         let v: Value = r.json().await.unwrap_or_default();
         return Err(v["error"].as_str().unwrap_or("Erreur Ollama").to_string());
     }
-    let label = window.label().to_string();
     let mut out = String::new();
     ndjson(r, |v| {
         if let Some(t) = v["message"]["content"].as_str() {
@@ -1910,7 +1940,7 @@ pub fn run() {
             get_autostart, set_autostart, fx_enabled, data_dir, check_update, pending_update, install_update,
             reopen_last, duplicate_note, arrange_notes, snap_note, unlink_note,
             get_projects, save_project, delete_project, focus_project,
-            ai_status, ai_warmup, ai_run, ai_pull, ai_install, ai_delete, ai_stop, ai_set_models_dir, shift_below, save_attachment, open_attachment, sync::sync_info, sync::set_sync_dir, sync::open_onedrive,
+            ai_status, ai_warmup, ai_run, ai_pull, ai_install, plumo_bounds, ai_delete, ai_stop, ai_set_models_dir, shift_below, save_attachment, open_attachment, sync::sync_info, sync::set_sync_dir, sync::open_onedrive,
             list_backups, export_notes, import_notes, restore_backup, backup_now, set_plumo, unlink_group
         ])
         .build(tauri::generate_context!())

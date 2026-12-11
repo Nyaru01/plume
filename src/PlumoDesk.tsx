@@ -76,8 +76,7 @@ export default function PlumoDesk() {
       const x = s.x === "right" ? a.x - Math.round((w - cw) * sf) : a.x;
       const y = s.y === "bottom" ? a.y - Math.round((h - ch) * sf) : a.y;
       // agrandir : d'abord la position puis la taille ; réduire : l'inverse (pas de saut visible)
-      if (st === "compact") { await win.setSize(new LogicalSize(w, h)); await win.setPosition(new PhysicalPosition(x, y)); }
-      else { await win.setPosition(new PhysicalPosition(x, y)); await win.setSize(new LogicalSize(w, h)); }
+      await invoke("plumo_bounds", { x, y, w: Math.round(w * sf), h: Math.round(h * sf) });
       stageRef.current = st;
       setStageState(st);
       if (focus) win.setFocus().catch(() => {});
